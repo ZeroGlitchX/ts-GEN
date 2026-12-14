@@ -3,7 +3,13 @@ import type { State } from "./state.js";
 import type { Width } from "./videoTiming.js";
 
 const sizes = [32, 64, 32, 128];
-const component = (v: number) => ((v & 7) * 255 + 3) / 7 | 0;
+const PRIORITY = 0x40;
+
+// The three ramps share 15 output levels. Shadow white and highlighted black meet at 7.
+const levels = Uint8Array.from({ length: 15 }, (_, i) => Math.round(i * 255 / 14));
+const normal = levels.filter((_, i) => !(i & 1));
+const shadow = levels.subarray(0, 8);
+const highlight = levels.subarray(7);
 
 /** One Mode 5 scanline. Index zero in every palette is transparent. */
 export class Mode5 {
@@ -24,7 +30,8 @@ export class Mode5 {
         const address = ((attr << (this.tileShift + 2)) & 0xffff) | (row << 2) | ((x & 7) >>> 1);
         const byte = this.vram[address];
         const color = x & 1 ? byte & 15 : byte >>> 4;
-        return color ? color | ((attr >>> 9) & 0x70) : 0;
+        // Transparent plane pixels still contribute their priority to lighting.
+        return color | ((attr >>> 9) & 0x70);
     }
 
     private tile(base: number, stride: number, x: number, y: number): number {
@@ -63,7 +70,7 @@ export class Mode5 {
                     // Object tiles are column-major, including flipped multi-cell objects.
                     const tile = (sx >>> 3) * rows + (sy >>> this.tileShift);
                     const value = this.pixel((attr & 0xe000) | ((attr + tile) & 2047), sx, sy);
-                    if (!value) continue;
+                    if (!(value & 15)) continue;
                     if (this.objects[column]) flags |= 0x20;
                     else this.objects[column] = value;
                 }
@@ -82,6 +89,7 @@ export class Mode5 {
         const r = this.reg;
         if (!enabled || line === 0) this.maskNext[field ?? 0] = false;
         const flags = enabled ? this.sprites(y, width, field ?? 0) : 0;
+        const shading = !!(r[12] & 8);
         const stride = sizes[r[16] & 3];
         const maskX = stride * 8 - 1;
         const maskY = (sizes[r[16] >>> 4 & 3] << this.tileShift) - 1;
@@ -95,22 +103,36 @@ export class Mode5 {
         let at = y * width * 4;
         for (let x = 0; x < width; x++) {
             let index = r[7] & 63;
+            let ramp = normal;
             if (enabled) {
                 const col = r[11] & 4 ? (x >>> 4) * 2 : 0;
                 const b = this.tile(planeB, stride, (x - bx) & maskX, (y + this.vsram[col + 1]) & maskY);
                 const inWindow = winY || (x < winX) !== !!(r[17] & 0x80);
                 const a = inWindow ? this.tile(window, width === 320 ? 64 : 32, x, y) :
                     this.tile(planeA, stride, (x - ax) & maskX, (y + this.vsram[col]) & maskY);
+                // Only opaque pixels compete for depth. Both tile priority bits set the light level.
+                const back = b & 15 ? b : 0;
+                const bg = (a & 15) && ((a & PRIORITY) || !(back & PRIORITY)) ? a : back;
+                if (bg) index = bg & 63;
+                if (shading && !((a | b) & PRIORITY)) ramp = shadow;
+
+                // Sprite order and collision are already resolved. An operator affects the plane
+                // or backdrop underneath it, even if another sprite occupied the same position.
                 const sprite = this.objects[x];
-                // Equal priority resolves in the order sprite, A/window, B.
-                const bg = a && ((a & 64) || !(b & 64)) ? a : b;
-                const top = sprite && ((sprite & 64) || !(bg & 64)) ? sprite : bg;
-                if (top) index = top & 63;
+                if (sprite && ((sprite & PRIORITY) || !(bg & PRIORITY))) {
+                    const ink = sprite & 63;
+                    if (shading && ink === 0x3e) ramp = ramp === shadow ? normal : highlight;
+                    else if (shading && ink === 0x3f) ramp = shadow;
+                    else {
+                        index = ink;
+                        if ((sprite & PRIORITY) || (ink & 15) === 14) ramp = normal;
+                    }
+                }
             }
             const color = this.cram[index];
-            output[at++] = component(color >>> 1);
-            output[at++] = component(color >>> 5);
-            output[at++] = component(color >>> 9);
+            output[at++] = ramp[(color >>> 1) & 7];
+            output[at++] = ramp[(color >>> 5) & 7];
+            output[at++] = ramp[(color >>> 9) & 7];
             output[at++] = 255;
         }
         return flags;

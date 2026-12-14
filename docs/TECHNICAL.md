@@ -22,7 +22,7 @@
 | [region.ts](../src/region.ts) | Selects an export NTSC or PAL clock and line count for each cartridge. |
 | [io.ts](../src/io.ts) | Overseas NTSC or PAL version register, data latches, pin direction and two independent three- or six-button ports. |
 | [vdp.ts](../src/vdp.ts), [videoTiming.ts](../src/videoTiming.ts) | Video ports, FIFO, read-ahead, DMA, beam counters, interrupts and CPU waits. |
-| [mode5.ts](../src/mode5.ts) | Scanline composition of planes, window and sprites in H32 and H40. |
+| [mode5.ts](../src/mode5.ts) | Scanline composition of planes, window and sprites with Shadow/Highlight in H32 and H40. |
 | [ym2612.ts](../src/ym2612.ts), [psg.ts](../src/psg.ts), [mixer.ts](../src/mixer.ts) | Timed FM, DAC, PSG, timer flags and stereo output. |
 | [gamepads.ts](../src/gamepads.ts), [controllers.js](../controllers.js) | Browser pad selection, raw and standard inputs, per-device assignments and live testing. |
 | [state.ts](../src/state.ts) | Bounded binary IO for versioned and checksummed machine snapshots and cartridge memory. |
@@ -335,7 +335,15 @@ The [renderer](../src/mode5.ts) samples a line at the end of horizontal blanking
 | H32 | 256 × 224 or 256 × 240 (PAL) | 64 | 16 | 256 |
 | H40 | 320 × 224 or 320 × 240 (PAL) | 80 | 20 | 320 |
 
-Linked sprites use column-major tiles. Clipped and transparent sprites spend fetch bandwidth. The [rendering tests](../tests/render.test.mjs) separate dot exhaustion from count overflow and cover zero-X masking, overlap, collision and priority. The renderer reads the sprite table directly. Hardware sprite caching, mid-line effects and shadow/highlight remain open.
+Linked sprites use column-major tiles. Clipped and transparent sprites spend fetch bandwidth. The [rendering tests](../tests/render.test.mjs) separate dot exhaustion from count overflow and cover zero-X masking, overlap, collision and priority. The renderer reads the sprite table directly. Hardware sprite caching and mid-line effects remain open.
+
+**Shadow/Highlight** — Register 12 bit 3 enables lighting for each sampled line. The [Genesis Software Manual](https://nemesis.hacking-cult.org/MegaDrive/Documentation/GenesisSoftwareManual.pdf#page=68) describes the priority controls. As [Kabuto’s hardware notes](https://www.plutiedev.com/mirror/kabuto-hardware-notes#sh) explain, either plane’s high-priority bit restores normal brightness even on a transparent dot. The window supplies A’s priority where it replaces A. With both priorities low, the plane or backdrop starts in shadow. A disabled display uses the normal backdrop.
+
+Resolve sprite order and collision first. A visible sprite using `$3E` lifts shadow to normal or normal to highlight. `$3F` forces shadow. These [sprite operators](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L797-L920) act on the underlying plane or backdrop. Hidden sprites cannot apply them. Other sprites inherit the plane brightness unless their priority is high or they use `$0E`, `$1E` or `$2E`, which stay normal. With bit 3 clear all four palettes work as ordinary colors.
+
+For each three-bit CRAM channel `c`, use [15 intensity levels](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L973-L998). Shadow uses `c`, normal uses `2 × c` and highlight uses `c + 7`. Scale 0–14 linearly to 0–255 and round to the nearest integer. This keeps the original normal colors intact and approximates the analog output.
+
+A local comparison with the original renderer used 3,600 frames per game and the [replay input sequence](../scripts/replay.mjs). Vectorman enabled lighting on frames 474–2,067 and Vectorman 2 from frame 1,803 through the end of the run. Only lines with lighting enabled changed. Sonic 3 stayed pixel-identical and also left the bit clear in a separate 10,000-frame idle run. Other scenes remain untested.
 
 **Interlace mode 2** — When register 12 bits 2 and 1 are both set, [planes and the window](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L2161-L2225) use 8 × 16 patterns with ten-bit indices. The horizontal scroll table still advances once per field line. [Sprites](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L4575-L4600) use ten-bit Y coordinates biased by 256. The [vertical counter](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L1463-L1473) doubles the line number and exposes V8 on V0. Status bit 4 identifies the odd field.
 

@@ -102,7 +102,7 @@ Both layouts use A/B/C on B1/B0/B4 and Start on B9. Six-button mode adds X/Y/Z o
 
 ## Supported hardware
 
-The emulator supports export NTSC and PAL [timing profiles](docs/TECHNICAL.md#region-selection), direct cartridge startup, a three- or six-button pad and linear ROMs up to 4 MiB. The Mode 5 renderer supports 256 × 224 and 320 × 224, plus 240 visible lines on PAL. It also displays 448-line interlace mode 2, used in Sonic 2’s split-screen demo, within the same screen area. Audio combines six FM channels, DAC samples and PSG tones and noise. The [sound model](docs/TECHNICAL.md#sound) approximates chip behavior and the [video model](docs/TECHNICAL.md#video) renders one scanline at a time.
+The emulator supports export NTSC and PAL [timing profiles](docs/TECHNICAL.md#region-selection), direct cartridge startup, a three- or six-button pad and linear ROMs up to 4 MiB. The Mode 5 renderer supports 256 × 224 and 320 × 224, plus 240 visible lines on PAL. Games can enable [Shadow/Highlight](docs/TECHNICAL.md#native-frames) for lighting effects. The renderer also displays 448-line interlace mode 2, used in Sonic 2’s split-screen demo, within the same screen area. Audio combines six FM channels, DAC samples and PSG tones and noise. The [sound model](docs/TECHNICAL.md#sound) approximates chip behavior and the [video model](docs/TECHNICAL.md#video) renders one scanline at a time.
 
 [Super Street Fighter II](docs/TECHNICAL.md#super-street-fighter-ii) uses bank switching. Load the complete 5 MiB image through the same file picker or drop it onto the console. The emulator selects the board automatically from the cartridge header.
 
