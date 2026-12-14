@@ -6,6 +6,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs",
+    "video": "npm run build && node scripts/video.mjs",
     "timing": "npm run build && node scripts/timing.mjs",
     "handoff": "npm run build && node scripts/handoff.mjs",
     "test:m68k": "npm run build && node tests/m68k-vectors.mjs",

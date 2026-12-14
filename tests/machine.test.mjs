@@ -68,8 +68,8 @@ test("misaligned, read-only and unmapped accesses stop before modifying RAM or R
     assert.throws(() => bus.read32(3), /Address error/);
     assert.throws(() => bus.write8(0, 1), /read-only/);
     assert.throws(() => bus.write16(0x200, 1), /read-only/);
-    assert.throws(() => bus.write16(0xc00000, 1), /Unmapped write/);
-    assert.throws(() => bus.read8(0xc00004), /Unmapped read/);
+    assert.throws(() => bus.write16(0x900000, 1), /Unmapped write/);
+    assert.throws(() => bus.read8(0x900004), /Unmapped read/);
     assert.equal(bus.peek16(0xfffffe), 0xcafe);
     assert.equal(bus.peek16(0x200), 0x33fc);
     assert.equal(bus.peek16(0), 0xff);
@@ -114,7 +114,7 @@ test("NOP and BRA.W use the two-word prefetch queue", () => {
 
 test("unmapped device faults stay latched until reset", () => {
     const rom = testCartridge();
-    rom.set([0x30, 0x39, 0, 0xc0, 0, 4], 0x208);
+    rom.set([0x30, 0x39, 0, 0x90, 0, 4], 0x208);
     const machine = new Genesis(rom);
     machine.step();
     assert.throws(() => machine.step(), /68000 at \$000208, opcode \$3039, clock 20: Unmapped read/);

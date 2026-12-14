@@ -27,7 +27,14 @@ export class Arbiter {
 
     constructor(readonly trace?: (transfer: Transfer) => void) {}
 
-    // The VDP will supply these windows for memory DMA. Fill/copy stay local to the VDP.
+    /** A memory DMA request must let the in-flight access complete first. */
+    available(tick: number): number {
+        return Math.max(tick, this.mainEnd, this.bankEnd, this.holds.at(-1)?.end ?? 0);
+    }
+
+    extendMain(tick: number): void { this.mainEnd = Math.max(this.mainEnd, tick); }
+
+    // The VDP supplies windows for memory DMA. Fill/copy stay local to the VDP.
     scheduleDMA(start: number, ticks: number): void {
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(ticks) || ticks <= 0 ||
             !Number.isSafeInteger(start + ticks) || start < Math.max(this.mainEnd, this.bankEnd)) {

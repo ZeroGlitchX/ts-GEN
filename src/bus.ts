@@ -1,5 +1,6 @@
 import { Arbiter, M68K_TICK, MAIN_TRANSFER, type Transfer } from "./arbiter.js";
 import type { M68k } from "./m68k.js";
+import { Vdp, videoPort, type VideoEvent } from "./vdp.js";
 import { IO } from "./io.js";
 import { SoundBus, type SoundEvent } from "./soundBus.js";
 
@@ -28,6 +29,7 @@ export class MainBus {
 
     readonly io = new IO();
     readonly sound: SoundBus;
+    readonly vdp: Vdp;
 
     readonly arbiter: Arbiter;
     private active?: M68k;
@@ -35,9 +37,16 @@ export class MainBus {
 
     constructor(private readonly rom: Uint8Array, private readonly trace?: (event: BusAccess) => void,
         private readonly now: () => number = () => 0, soundTrace?: (event: SoundEvent) => void,
-        transferTrace?: (transfer: Transfer) => void) {
+        transferTrace?: (transfer: Transfer) => void, videoTrace?: (event: VideoEvent) => void,
+        irq?: (level: number) => void) {
         this.arbiter = new Arbiter(transferTrace);
-        this.sound = new SoundBus(rom, this.ram, soundTrace, this.arbiter);
+        this.vdp = new Vdp({
+            trace: videoTrace, irq, zIRQ: on => this.sound.cpu.setIRQ(on),
+            memory: address => address < this.rom.length || address >= RAM_BASE ? this.peek16(address) : 0xffff,
+            available: tick => this.arbiter.available(tick),
+            reserve: (tick, ticks) => this.arbiter.scheduleDMA(tick, ticks)
+        });
+        this.sound = new SoundBus(rom, this.ram, soundTrace, this.arbiter, this.vdp);
     }
 
     /** Host accesses outside an executing CPU never consume bus time. */
@@ -58,15 +67,33 @@ export class MainBus {
         this.sound.request(false, this.now());
     }
 
-    private sync(address: number): void {
+    acknowledge(level: number): void { this.vdp.acknowledge(level); }
+
+    syncDevices(tick: number): void {
+        this.sound.sync(tick);
+        this.vdp.sync(tick);
+    }
+
+    private sync(address: number, write = false): void {
         if (this.active) {
             const start = this.now() - MAIN_TRANSFER;
-            this.sound.sync(start);
+            this.syncDevices(start);
             const latency = (address >>> 16) === 0xa0 && this.sound.hasBus ? M68K_TICK : 0;
             this.waitTicks = this.arbiter.main(start, latency);
             this.active.clocks += this.waitTicks / M68K_TICK;
         }
-        this.sound.sync(this.now());
+        this.syncDevices(this.now());
+        if (this.active && videoPort(address)) {
+            let next;
+            while ((next = this.vdp.retry(address, write))) {
+                const ticks = Math.ceil((next - this.now()) / M68K_TICK) * M68K_TICK;
+                this.vdp.stall(ticks);
+                this.waitTicks += ticks;
+                this.active.clocks += ticks / M68K_TICK;
+                this.arbiter.extendMain(this.now());
+                this.syncDevices(this.now());
+            }
+        }
     }
 
     private record(access: BusAccess["access"], width: 8 | 16, address: number, value: number): void {
@@ -86,6 +113,7 @@ export class MainBus {
         if (address >= 0xa10000 && address <= 0xa1000d) return this.io.read((address & 15) >>> 1);
         if (address === 0xa11100) return this.sound.hasBus ? 0 : 1;
         if (address === 0xa11101) return 0;
+        if (videoPort(address)) return this.vdp.peek(address) >>> (address & 1 ? 0 : 8) & 255;
         throw new Error(`Unmapped read at ${hex(address, 6)}`);
     }
 
@@ -98,7 +126,7 @@ export class MainBus {
     read8(address: number): number {
         address &= ADDRESS_MASK;
         this.sync(address);
-        const value = this.peek8(address);
+        const value = videoPort(address) ? this.vdp.read(address) >>> (address & 1 ? 0 : 8) & 255 : this.peek8(address);
         this.record("read", 8, address, value);
         return value;
     }
@@ -107,7 +135,8 @@ export class MainBus {
         address &= ADDRESS_MASK;
         this.sync(address);
         // A branch at the last ROM word can discard a speculative fetch past the chip.
-        const value = access === "fetch" && address === this.rom.length ? 0xffff : this.peek16(address);
+        aligned(address);
+        const value = videoPort(address) ? this.vdp.read(address) : access === "fetch" && address === this.rom.length ? 0xffff : this.peek16(address);
         this.record(access, 16, address, value);
         return value;
     }
@@ -122,6 +151,7 @@ export class MainBus {
     }
 
     private deviceWrite(address: number, value: number, word: boolean): void {
+        if (videoPort(address)) return this.vdp.write(address, word ? value : value * 257);
         const high = word ? value >>> 8 : value;
         if ((address >>> 16) === 0xa0) this.sound.mainWrite(address & 0xffff, high, this.now());
         else if (address >= 0xa10000 && address <= 0xa1000d) {
@@ -134,7 +164,7 @@ export class MainBus {
     write8(address: number, value: number): void {
         address &= ADDRESS_MASK;
         value &= 0xff;
-        this.sync(address);
+        this.sync(address, true);
         if (address >= RAM_BASE) this.ram[address & 0xffff] = value;
         else this.deviceWrite(address, value, false);
         this.record("write", 8, address, value);
@@ -143,7 +173,7 @@ export class MainBus {
     write16(address: number, value: number): void {
         address &= ADDRESS_MASK;
         aligned(address);
-        this.sync(address);
+        this.sync(address, true);
         value &= 0xffff;
         if (address >= RAM_BASE) {
             const offset = address & 0xffff;

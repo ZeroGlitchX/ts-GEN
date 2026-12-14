@@ -1,4 +1,5 @@
-import { Arbiter, Z80_TICK } from "./arbiter.js";
+import { Arbiter, M68K_TICK, Z80_TICK } from "./arbiter.js";
+import { videoPort, type Vdp } from "./vdp.js";
 import { Z80, type Z80Bus, type Z80Cycle } from "./z80.js";
 
 export interface SoundEvent {
@@ -33,7 +34,8 @@ export class SoundBus implements Z80Bus {
     private origin?: { state: Z80["state"]; tStates: number; inputs: number[] };
 
     constructor(private readonly rom: Uint8Array, private readonly work: Uint8Array,
-        private readonly trace?: (event: SoundEvent) => void, private readonly arbiter = new Arbiter()) {}
+        private readonly trace?: (event: SoundEvent) => void, private readonly arbiter = new Arbiter(),
+        private readonly vdp?: Vdp) {}
 
     get cpu() { return this.processor; }
     get hasBus() { return this.grantAt !== null; }
@@ -43,6 +45,7 @@ export class SoundBus implements Z80Bus {
 
     private begin(): void {
         if (!this.sequence) {
+            this.vdp?.sync(this.next);
             const { state, tStates } = this.processor;
             this.origin = { state: { ...state }, tStates, inputs: [] };
             this.sequence = this.processor.instruction();
@@ -65,12 +68,23 @@ export class SoundBus implements Z80Bus {
         const { start, end, mapped } = flight;
         const { kind, address, value, states } = this.cycle!;
         const waitTicks = end - start - states * Z80_TICK;
-        this.waiting += waitTicks / Z80_TICK;
         let data = 0xff;
-        if (kind === "write") this.write(address, value!, end);
+        if (this.vdp && mapped !== undefined && videoPort(mapped)) {
+            this.vdp.sync(end);
+            const retry = this.vdp.retry(mapped, kind === "write");
+            if (retry) {
+                flight.end = edge(retry);
+                flight.release = Math.ceil(flight.end / M68K_TICK) * M68K_TICK;
+                this.arbiter.setBankEnd(flight.release);
+                return;
+            }
+            if (kind === "write") this.vdp.write(mapped, value! * 257);
+            else data = this.vdp.read(mapped) >>> (mapped & 1 ? 0 : 8) & 255;
+        } else if (kind === "write") this.write(address, value!, end);
         else if (kind === "read" || kind === "fetch") data = this.read(address);
         else if (kind === "input") data = this.input();
         else if (kind === "output") this.output();
+        this.waiting += waitTicks / Z80_TICK;
         this.arbiter.trace?.({ owner: "z80", access: kind, width: 8, address, mapped,
             value: value ?? data, start, tick: end, waitTicks });
 

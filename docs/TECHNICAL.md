@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Implementation plan](PLAN.md) · [First CPU test](#first-cpu-test)
 
-**Status** — Milestone 2.5 runs the MC68000, Z80, cartridge, memory and three-button controller ports in Node. The browser remains a separate preview. The VDP, audio chips, persistent saves and browser integration are planned.
+**Status** — Milestone 3 runs both CPUs, the cartridge and memory buses, three-button controller ports and a Mode 5 VDP in Node. The browser preview remains separate. Audio synthesis, browser integration and persistent saves are planned.
 
 ## What exists today
 
@@ -17,7 +17,9 @@
 | [arbiter.ts](../src/arbiter.ts) | Main-bus ownership, CPU phase, refresh, DMA reservations and per-transfer timing. |
 | [soundBus.ts](../src/soundBus.ts) | Sound RAM, reset, arbitration, serial bank, cartridge reads, work RAM writes and sound subsystem snapshots. |
 | [io.ts](../src/io.ts) | Overseas NTSC version register, data latches, pin direction and two configurable three-button ports. |
-| [genesis.ts](../src/genesis.ts) | Candidate machine replacement, instruction stepping and master tick budgets. |
+| [vdp.ts](../src/vdp.ts), [videoTiming.ts](../src/videoTiming.ts) | Video ports, FIFO, read-ahead, DMA, beam counters, interrupts and CPU waits. |
+| [mode5.ts](../src/mode5.ts) | Scanline composition of planes, window and sprites in H32 and H40. |
+| [genesis.ts](../src/genesis.ts) | Candidate machine replacement, instruction stepping, master tick budgets and native frames. |
 
 After `npm run build`, a Node caller can use the core directly.
 
@@ -31,7 +33,7 @@ machine.step();
 console.log(machine.cpu.pc, machine.bus.peek16(0xe00000), machine.masterTicks);
 ```
 
-Each successful bus transaction reports its kind, width, physical address and value. Instruction events follow their accesses and include the starting PC, opcode, next PC, instruction cost and cumulative CPU clocks. Debugger peeks are silent. The CPU keeps two prefetched words. The PC between instructions points to the first word. A speculative fetch exactly past the final ROM word reads `$FFFF`. An odd word access from the CPU raises vector 3. A device can raise `BusError` for vector 2. Host diagnostics such as an unmapped VDP read stay latched until reset or cartridge replacement.
+Each successful bus transaction reports its kind, width, physical address and value. Instruction events follow their accesses and include the starting PC, opcode, next PC, instruction cost and cumulative CPU clocks. Debugger peeks are silent. The CPU keeps two prefetched words. The PC between instructions points to the first word. A speculative fetch exactly past the final ROM word reads `$FFFF`. An odd word access from the CPU raises vector 3. A device can raise `BusError` for vector 2. Host diagnostics such as a read from an unmapped expansion address stay latched until reset or cartridge replacement.
 
 ## Hardware references
 
@@ -107,14 +109,14 @@ Browser host ── input, canvas, audio queue, storage
 | `src/cartridge.ts` | Normalize bytes, inspect header, select board and hash payload | One payload across four file variants |
 | `src/m68k.ts`, `src/bus.ts` | Registers, decoder, exceptions, byte lanes and wait states | Vector reads, word store and RAM alias |
 | `src/z80.ts`, `src/soundBus.ts` | Sound program execution, bus ownership and bank mapping | Upload, exchange signatures and halt |
-| `src/vdp.ts` | Ports, beam, IRQs, DMA and frame composition | One pattern written through the data port |
+| `src/vdp.ts`, `src/videoTiming.ts`, `src/mode5.ts` | Ports, beam, IRQs, DMA and frame composition | Render the same generated cartridge at both widths |
 | `src/ym2612.ts`, `src/psg.ts`, `src/mixer.ts` | Timed chip writes and stereo output | Separate channel recordings and a DAC ramp |
 | `src/io.ts` | Version register, pin directions and controller protocols | Read one held button in each TH phase |
 | `src/state.ts`, `src/replay.ts` | Versioned snapshots, cartridge identity and input timestamps | Restore mid-frame and repeat the next 120 frames |
 
 The core takes bytes, a hardware profile and timestamped input. It returns native pixels, audio and optional trace events. Node and the browser must use the same core. Keep file access, DOM APIs, wall time and storage in the host. Provide a side-effect-free debugger peek so inspecting the VDP cannot consume a read or clear a flag.
 
-**What carries over from ts-SMS** — The Z80 core, flags and processor tests now use a Genesis bus adapter. The current SMS PSG combines tone generation with SMS timing and optional YM2413 audio. Isolate the tone and noise logic and verify it independently. The Genesis still needs a YM2612 and a Mode 5 video path. Keep the new repo buildable without a sibling checkout.
+**What carries over from ts-SMS** — The Z80 core, flags and processor tests now use a Genesis bus adapter. The current SMS PSG combines tone generation with SMS timing and optional YM2413 audio. Isolate the tone and noise logic and verify it independently. The Genesis uses its own Mode 5 video path and still needs a YM2612. Keep the new repo buildable without a sibling checkout.
 
 ## Cartridge loading
 
@@ -181,7 +183,7 @@ Use one integer master clock. The initial values below follow the [Genesis Plus 
 | Standard scanline | 3,420 ticks, 228 Z80 T-states and a fractional 68000 budget |
 | Frame | 262 lines, 896,040 ticks, approximately 59.92274 Hz |
 
-`Genesis.step()` runs one 68000 instruction, exception entry or stopped interval. `Genesis.runTicks(n)` accumulates a master tick deadline, finishing any instruction already started and charging the overshoot against the next slice. Calling `step()` explicitly starts a fresh budget at the resulting boundary. Each 68000 bus access synchronizes the Z80 before it starts and again at completion. Instruction ends synchronize any remaining internal time. At the same tick, a finishing Z80 transfer precedes a main CPU line change, which precedes the next Z80 cycle.
+`Genesis.step()` runs one 68000 instruction, exception entry or stopped interval. `Genesis.runTicks(n)` accumulates a master tick deadline, finishing any instruction already started and charging the overshoot against the next slice. Calling `step()` explicitly starts a fresh budget at the resulting boundary. Each 68000 bus access synchronizes the Z80 and VDP before it starts and again at completion. Instruction ends synchronize any remaining internal time. At the same tick, a finishing Z80 transfer precedes a main CPU line change, which precedes the next Z80 cycle.
 
 ### Bus timing and arbitration
 
@@ -190,7 +192,7 @@ The [timing tests](../tests/timing.test.mjs) use integer master ticks. `transfer
 - **Z80 handoff.** The [Zilog CPU manual, Figure 8](https://www.zilog.com/docs/z80/z80cpu_um.pdf#page=33) describes BUSREQ sampling on the rising edge of the final T-state of a machine cycle. The Z80 decoder yields each bus operation and receives data when the transfer finishes. A request present at the sample and held through completion can pause an instruction before its next operand. Release aligns the next cycle to the 15-tick grid. Releasing reset with a pending request grants immediately in this profile.
 - **Sound window.** An owned `$A0xxxx` byte or word transfer costs the 68000 one extra clock. This follows the [Genesis Plus GX read and write handlers](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/mem68k.c#L141-L182).
 - **Shared bus.** The timing model follows [Kabuto’s Model 1 measurements](https://www.plutiedev.com/mirror/kabuto-hardware-notes), “The bus system” and note 1. A banked request allows an active 68000 transfer to finish. The arbiter accounts for grant, transfer, phase within a seven-tick clock and the distinct release edges seen by each CPU. It also charges two clocks on the first transfer starting after each 128-clock refresh boundary. In a sweep across 28 relative offsets of an ordinary word cycle, the modeled costs span 2–4 Z80 T-states and 10–12 main CPU clocks. `sound.waitStates` counts completed Z80 waits separately from the decoder’s `tStates`.
-- **Memory DMA.** `machine.scheduleDMA(start, ticks)` reserves a main-bus interval including its start and excluding its end. Submit nonoverlapping windows in time order before the affected accesses. Local Z80 transactions continue. Both CPUs defer shared transfers that would cross the window. The VDP will supply the real intervals and data in Milestone 3. Video RAM fill and copy use a separate path inside the VDP.
+- **Memory DMA.** The VDP schedules a main-bus reservation after pending FIFO entries and in-flight bus accesses, using the [video transfer slots](#video) to compute its end. Local Z80 transactions continue. Both CPUs defer shared transfers that would cross the window. VRAM fill and copy stay inside the VDP. For synthetic timing tests, `machine.scheduleDMA(start, ticks)` takes ordered, nonoverlapping intervals that include their start and exclude their end.
 
 Run `npm run timing` for a direct comparison. The generated cartridge now releases BUSREQ at tick 9,457. Without DMA, the final request at 13,937 waits 43 ticks. The second run reserves ticks 11,760 through 12,459. All times below are model outputs.
 
@@ -222,24 +224,56 @@ For each bank write, compute `bank = (bank >>> 1) | ((data & 1) << 8)`. Nine wri
 
 **[Handoff test](../tests/sound.test.mjs)** — Run `npm run handoff` to see the event timeline. Generate a 64 KiB cartridge with `$A5` at offset `$8123`. The uploaded Z80 program writes one followed by eight zeroes to the bank register, reads `$8123` and stores the result at `$1FFE`. Write a ready flag last and halt. After reacquiring the bus, the 68000 should see `$A5` at `$A01FFE`. The [fixture](../scripts/fixture.mjs) also stores `$5A` at `$1FFC` and `$01` at `$1FFF`. The 68000 copies these three bytes to the corresponding offsets of `$FF0000`. The test restores sound RAM, CPU state, timing, bank and line state after the fourth bank write. A suspended instruction is reconstructed by feeding its completed inputs back into the decoder without repeating external writes. Restore this sound-only snapshot alongside the same 68000 and DMA timeline.
 
-Without a grant the main CPU reads `$FF` from the sound window and writes have no effect. Unimplemented sound and video ports on the Z80 side also read `$FF` and ignore writes. Banked work RAM is write-only in this model. These cases need hardware comparison as the device map expands.
+Without a grant the main CPU reads `$FF` from the sound window and writes have no effect. Z80 bus cycles to the VDP use the same ports and FIFO as the 68000. Unimplemented audio ports read `$FF` and ignore writes on the Z80 side. Banked work RAM is write-only in this model. These cases need hardware comparison as the device map expands.
 
 ## Video
 
-Start with Mode 5, 64 KiB VRAM, 64 color words in 128 bytes of CRAM and 40 vertical scroll words in 80 bytes of VSRAM. Track the two-word command latch, read buffer, auto-increment, four-word FIFO and H/V counters independently. Synchronize reads and writes with the beam. The fifth queued write must wait if no slot has drained.
+The first profile implements non-interlaced NTSC Mode 5. For register fields and memory formats, see the [Genesis Software Manual, part II](#hardware-references) and the [VDP command reference](https://www.plutiedev.com/vdp-commands). The numbers below describe the current timing model. Confirmation on a physical console remains open.
+
+### Ports and transfers
+
+The [VDP](../src/vdp.ts) owns 64 KiB of VRAM, 64 color words in CRAM and 40 vertical scroll words in VSRAM. Writes to `$C00004` select a register or assemble a two-word command. The data port at `$C00000` uses the selected address and the auto-increment in register 15. A byte write drives both lanes. The Z80 can access these ports through `$7F00`. A status read clears the half-command latch and sprite flags. Debugger peeks preserve them.
+
+Each of the four FIFO entries retains its destination, command and data until serviced. A VRAM word needs two slots. A CRAM or VSRAM word needs one. A read command starts a prefetch and each data read schedules the next one. In the H32 [CPU tests](../tests/vdp.test.mjs), the fifth VRAM write waits 399 ticks and completes at tick 511. A read behind a queued write waits 889 ticks and completes at tick 973.
+
+| Mode | Active slots per line | Blanked VRAM slots | Blanked CRAM/VSRAM memory DMA words |
+| --- | --- | --- | --- |
+| H32 | 16 | 166 | 161 |
+| H40 | 18 | 204 | 198 |
+
+[Video timing](../src/videoTiming.ts) uses the [active slot positions and blanked rates](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L170-L194) from Genesis Plus GX. Blanked slots are evenly spaced approximations. Display disable and vertical blanking both use the blanked rates.
+
+- **Memory DMA** reads words from cartridge or work RAM, holds the main bus and writes to the selected video memory. The low 16 source word bits wrap within the bank.
+- **VRAM fill** queues the initial CPU word. Subsequent slots write its high byte at the incremented destination with address bit zero inverted.
+- **VRAM copy** spends two slots per byte on the source and destination. Both VRAM-only modes leave the main bus available.
+
+Length zero represents 65,536 units. The [transfer tests](../tests/vdp.test.mjs) check busy status, wraparound, destination contents and completion for both widths. See also the [DMA implementation reference](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L3167-L3258).
+
+### Beam and interrupts
+
+A frame has 262 lines of 3,420 master ticks. Line 0 starts at tick 0. The horizontal interrupt counter reloads from register 10 and counts down at line boundaries 1 through 224. Register 0 enables level 4. The VDP publishes the completed image at line 224, tick 766,080 within the frame. The vertical request follows at offset 770 in H32 or 788 in H40. Register 1 enables level 6. Acknowledging level 6 exposes a pending level 4. The independent Z80 interrupt runs from the vertical request until line 225 even if the 68000 interrupt is masked.
+
+The H/V port at `$C00008` follows the [counter discontinuities](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/hvc.h#L144-L177) and can be frozen with register 0. Width changes take effect for draw and vertical interrupt timing on the next line. The tests check the [blanking edges](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L57-L64), [Z80 pulse](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/system.c#L491-L525), STOP wakeup and interrupt return. Pass `videoTrace` to `Genesis` to record frame, DMA, stall and interrupt events with their line and tick.
+
+### Native frames
+
+The [renderer](../src/mode5.ts) samples a line at the end of horizontal blanking, offset 860 in H32 or 872 in H40. It decodes 8 × 8 four-bit tiles, flips and palettes. Plane A and B scroll independently, horizontally by screen, tile row or line and vertically by screen or 16-pixel column. The window replaces plane A without scrolling. A zero color index lets the next layer show through. Equal priorities favor sprites, then A or the window, then B, with the backdrop last.
 
 | Mode | Visible pixels | Sprite entries | Sprites per line | Sprite dots per line |
 | --- | --- | --- | --- | --- |
 | H32 | 256 × 224 | 64 | 16 | 256 |
 | H40 | 320 × 224 | 80 | 20 | 320 |
 
-Decode 8 × 8 tiles at four bits per pixel. Combine plane B, plane A with its window replacement, linked sprites and backdrop using priority, flips, transparency and palette selection. Budget sprite count and fetched width separately. Test both limits with narrow and wide sprites. Verify collision, overflow and masking before expanding to shadow/highlight and interlace.
+Linked sprites use column-major tiles. Clipped and transparent sprites spend fetch bandwidth. The [rendering tests](../tests/render.test.mjs) separate dot exhaustion from count overflow and cover zero-X masking, overlap, collision and priority. The renderer reads the sprite table directly. Hardware sprite caching, mid-line effects, shadow/highlight and interlace remain open.
 
-Model memory-to-VDP DMA, VRAM fill and VRAM copy separately. Track source, destination, remaining count, increment, busy flag and transfer slots. Only a transfer using the main bus needs to take it from the 68000. Test active and blanked display, wraparound and a busy status read between two writes.
+`Genesis.runFrame()` returns the latest completed image at an instruction boundary. Each image has a fresh row-major RGBA buffer with three-bit channels expanded to 0–255 and alpha 255. Run `npm run video` to boot [Signal Point](../scripts/video-cartridge.mjs). The cartridge uploads [original artwork](../scripts/coast.mjs) through VDP ports with the display blank, then enables it for frame 2. The SHA-256 covers only the unscaled pixel bytes.
 
-Use 68000 autovectors at levels 6 for vertical, 4 for horizontal and later 2 for external interrupts. Keep the Z80 vertical interrupt separate. Check reload timing, simultaneous requests, masking and acknowledgement. Log the exact line and tick of the first mismatch.
+| Image | RGBA SHA-256 |
+| --- | --- |
+| 256 × 224 | `aa51721327d6f29311280f2806cfca9ac7776978c87e0333b4035092f3338d04` |
+| [320 × 224](signal-point.png) | `b22bf12daa28dfc85a63f72eda4b166273769e5b0422ef3f2d6345e066e87a29` |
 
-**First frame test** — Upload one asymmetric tile and two palette entries through VDP ports. Draw normal and flipped copies with a sprite crossing a window boundary. Put different colors behind transparent pixels. Check selected raw pixels and a complete frame hash before the browser applies scaling or filters.
+The width-switching test cartridge handles a vertical interrupt, changes register 12 and uploads a window map with the new stride. Frame 3 must match the other width’s hash while the retained frame 2 stays unchanged. These hashes detect regressions in the emulator and fixture. They are generated locally.
 
 ## Controllers
 

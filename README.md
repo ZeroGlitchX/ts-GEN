@@ -2,7 +2,9 @@
 
 A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and an offline browser preview. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
 
-**Milestone 2.5 · Bus timing and arbitration.** The 68000 boots a generated cartridge, uploads a Z80 program and reads its results back through the sound bus. The core also emulates two three-button controller ports. [The console preview](index.html) still opens without a build. Video, sound synthesis and browser gameplay are ahead.
+**Milestone 3 · Native video.** The 68000 and Z80 run alongside a Mode 5 video display processor (VDP). A generated cartridge draws this scene at 256 × 224 and 320 × 224 through the emulated video ports. The [browser preview](index.html) still opens without a build. Audio synthesis and browser gameplay are next.
+
+![Signal Point, a lighthouse at sunset rendered by ts-GEN in 320 × 224 mode](docs/signal-point.png)
 
 ## Run the diagnostics
 
@@ -15,9 +17,12 @@ npm test
 npm run trace
 npm run handoff
 npm run timing
+npm run video
 ```
 
-Both programs [generate their cartridges in memory](scripts/fixture.mjs). No game files are required.
+These diagnostics generate their cartridges in memory. No game files are required.
+
+**`npm run video`** boots [Signal Point](scripts/video-cartridge.mjs) in both widths. Open `dist/frames/signal-point-256.png` and `dist/frames/signal-point-320.png` to see frame 2 before any display filters. The command prints a SHA-256 hash of each raw RGBA buffer. The [video tests](tests/render.test.mjs) also switch widths in both directions during vertical blanking and check individual pixels, including a bird that crosses the window boundary.
 
 **`npm run handoff`** prints the Z80 bus timeline. Look for `$5A $A5 $01` at the end. The first byte comes from the Z80 routine, the second from cartridge address `$8123` through the bank window, and the last tells the 68000 the routine finished. The [handoff tests](tests/sound.test.mjs) repeat this exchange with different time slices and replay it from a partially loaded bank register.
 
@@ -25,7 +30,7 @@ Both programs [generate their cartridges in memory](scripts/fixture.mjs). No gam
 
 **`npm run trace`** runs the first 16 KiB cartridge in both raw and interleaved form. Each should have the same SHA-256 digest and leave `$1234` at `$FF0000` and its mirror `$E00000`. The next instruction address should be `$000208` after **30 CPU clocks** (210 master ticks), excluding reset and waits. [See the instruction bytes and timing](docs/TECHNICAL.md#first-cpu-test).
 
-The [optional processor suites](docs/TECHNICAL.md#processor-vector-results) passed all 317,500 MC68000 cases and 1,604,000 Z80 cases at the pinned revisions. The next milestone is [the first native video frame](docs/PLAN.md#3-render-the-first-native-frame).
+The [optional processor suites](docs/TECHNICAL.md#processor-vector-results) passed all 317,500 MC68000 cases and 1,604,000 Z80 cases at the pinned revisions. The next milestone is [playable cartridges in the browser](docs/PLAN.md#4-make-a-cartridge-playable).
 
 ## Try the preview
 

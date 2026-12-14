@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Technical design](TECHNICAL.md) · [Hardware references](TECHNICAL.md#hardware-references)
 
-**Current milestone** — Milestone 2.5 is complete. Both processors run in Node. The [browser preview](../index.html) remains independent. Milestone 3 will draw the first native video frame through Mode 5 VDP ports.
+**Current milestone** — Milestone 3 is complete. The Node core renders native frames in both widths. Milestone 4 adds audio, connects the core to the [browser preview](../index.html) and checks gameplay.
 
 ## First playable target
 
@@ -49,15 +49,17 @@ Use the same progression as ts-SMS. Preserve the console design, prove the small
 
 **Exit check** — All 52 local tests passed. `npm run timing` compared the [handoff](TECHNICAL.md#bus-timing-and-arbitration) with and without a 700-tick reservation. The banked read completed at ticks 11,925 and 12,570 respectively. The final grants occurred at 13,980 and 14,745. Both runs returned `$5A $A5 $01` and matched every transfer and bus event when replayed one tick at a time. The isolated processor suites still pass at the pinned revisions.
 
-**Remaining work** — The scheduler accepts synthetic DMA windows. Milestone 3 will generate them from the VDP, implement actual data movement and add FIFO waits. Exact board timing still needs a hardware comparison.
+This checkpoint used synthetic DMA windows. Milestone 3 adds transfers initiated by the video hardware.
 
 ### 3. Render the first native frame
 
-- [ ] Implement Mode 5 display registers, control and data ports, VRAM, CRAM, VSRAM, read buffering, FIFO, auto-increment and beam counters.
-- [ ] Draw tiles, planes B and A, the window and linked sprites. Test transparency, priority, flipping, scrolling, overflow and both widths with generated scenes.
-- [ ] Add horizontal and vertical interrupts, Z80 vertical interrupt, memory DMA, VRAM fill and copy. Exercise transfers in active display and blanking.
+- [x] Implement Mode 5 display registers, control and data ports, VRAM, CRAM, VSRAM, read buffering, FIFO, auto-increment and beam counters.
+- [x] Draw tiles, planes B and A, the window and linked sprites. Test transparency, priority, flipping, scrolling, overflow and both widths with generated scenes.
+- [x] Add horizontal and vertical interrupts, Z80 vertical interrupt, memory DMA, VRAM fill and copy. Exercise transfers in active display and blanking.
 
-**Exit check** — Use a cartridge that writes its own scene through VDP ports. Verify raw frame hashes and selected pixels for both widths, interrupt positions, CPU stalls and the exact bytes changed by each DMA mode. Repeat across a width change. See [video tests](TECHNICAL.md#video).
+**Exit check** — All 77 tests passed. `npm run video` rendered [Signal Point](../scripts/video-cartridge.mjs) at 256 × 224 and 320 × 224. Frame 2 completed at master tick 1,662,120 in both modes. [Rendering tests](../tests/render.test.mjs) matched the [raw hashes](TECHNICAL.md#video) and selected pixels, repeated the run in 137-tick slices and verified both width changes on frame 3.
+
+[Port tests](../tests/vdp.test.mjs) checked interrupt timing and acknowledgement, full FIFO and buffered-read stalls, and the bytes moved by all three DMA modes during active and blanked display. Timing still needs hardware comparison. The renderer samples each scanline once.
 
 ### 4. Make a cartridge playable
 
