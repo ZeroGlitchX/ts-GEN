@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Technical design](TECHNICAL.md) · [Hardware references](TECHNICAL.md#hardware-references)
 
-**Current milestone** — Milestone 2 is complete. Both processors run in Node. The [browser preview](../index.html) remains independent. Milestone 3 will draw the first native video frame through Mode 5 VDP ports.
+**Current milestone** — Milestone 2.5 is complete. Both processors run in Node. The [browser preview](../index.html) remains independent. Milestone 3 will draw the first native video frame through Mode 5 VDP ports.
 
 ## First playable target
 
@@ -37,9 +37,19 @@ Use the same progression as ts-SMS. Preserve the console design, prove the small
 - [x] Evaluate the ts-SMS Z80 and flag tests against the Genesis bus. Add the 8 KiB sound RAM, bank register, reset, bus request and acknowledgement. Schedule both processors on the [master clock](TECHNICAL.md#processor-and-time).
 - [x] Implement version and controller registers. Test active-low three-button reads, both ports and a disconnected pad with generated input.
 
-**Exit check** — `npm run handoff` boots a generated 64 KiB cartridge. The 68000 uploads the Z80 routine and releases the bus at tick 8,988. The Z80 writes `$5A`, fetches `$A5` through the bank window, writes ready flag `$01` and halts. The 68000 requests the bus at 13,328, waits 10 ticks for the grant and copies all three bytes to work RAM. A single frame budget, scanline slices, irregular slices and single ticks produced identical results and event times. Replaying the sound subsystem after bank write four reproduced the remaining events and state.
+**Milestone 2 baseline at `1a7c73c`** — `npm run handoff` boots a generated 64 KiB cartridge. The 68000 uploads the Z80 routine and releases the bus at tick 8,988. The Z80 writes `$5A`, fetches `$A5` through the bank window, writes ready flag `$01` and halts. The 68000 requests the bus at 13,328, waits 10 ticks for the grant and copies all three bytes to work RAM. A single frame budget, scanline slices, irregular slices and single ticks produced identical results and event times. Replaying the sound subsystem after bank write four reproduced the remaining events and state.
 
-**Verification** — 41 local tests passed. Both ports were checked with all 256 button combinations in both TH phases and with no pad attached. The [processor vector results](TECHNICAL.md#processor-vector-results) cover 317,500 MC68000 and 1,604,000 Z80 cases with zero failed and zero skipped on each CPU. Arbitration currently uses Z80 instruction boundaries. Exact electrical timing and contention with the VDP remain open.
+**Verification** — 41 local tests passed. Both ports were checked with all 256 button combinations in both TH phases and with no pad attached. The [processor vector results](TECHNICAL.md#processor-vector-results) cover 317,500 MC68000 and 1,604,000 Z80 cases with zero failed and zero skipped on each CPU. This baseline granted requests at instruction boundaries. The next section records the revised timing.
+
+### 2.5. Refine bus timing and arbitration
+
+- [x] Sample BUSREQ during Z80 machine cycles, suspend an instruction between transfers and resume it on a Z80 clock edge.
+- [x] Timestamp transfers from both processors. Charge for 68000 sound-window access, shared-bus contention and periodic refresh.
+- [x] Reserve main-bus time for future VDP memory DMA. Test both processors waiting, local Z80 execution during a hold and replay of an unfinished write.
+
+**Exit check** — All 52 local tests passed. `npm run timing` compared the [handoff](TECHNICAL.md#bus-timing-and-arbitration) with and without a 700-tick reservation. The banked read completed at ticks 11,925 and 12,570 respectively. The final grants occurred at 13,980 and 14,745. Both runs returned `$5A $A5 $01` and matched every transfer and bus event when replayed one tick at a time. The isolated processor suites still pass at the pinned revisions.
+
+**Remaining work** — The scheduler accepts synthetic DMA windows. Milestone 3 will generate them from the VDP, implement actual data movement and add FIFO waits. Exact board timing still needs a hardware comparison.
 
 ### 3. Render the first native frame
 

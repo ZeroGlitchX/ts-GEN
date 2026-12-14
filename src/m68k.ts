@@ -79,11 +79,11 @@ export class M68k {
         this.irq = 0;
         this.level7 = this.tracePending = this.stopped = false;
         this.status(0x2700);
+        this.clocks = -24; // Six reset transfers end at the execution epoch.
         this.a[7] = this.vector(0);
         this.pc = this.vector(1);
-        this.prefetch[0] = this.bus.read16(this.pc, "fetch");
-        this.prefetch[1] = this.bus.read16(this.pc + 2, "fetch");
-        this.clocks = 0;
+        this.prefetch[0] = this.fetch(this.pc);
+        this.prefetch[1] = this.fetch(this.pc + 2);
     }
 
     setIRQ(level: number): void {
@@ -93,8 +93,10 @@ export class M68k {
     }
 
     private vector(n: number): number {
-        this.clocks += 8;
-        return this.bus.read16(n * 4, "vector") * 65536 + this.bus.read16(n * 4 + 2, "vector");
+        this.clocks += 4;
+        const high = this.bus.read16(n * 4, "vector");
+        this.clocks += 4;
+        return high * 65536 + this.bus.read16(n * 4 + 2, "vector");
     }
 
     private exception(trap: Trap, level = 0): void {

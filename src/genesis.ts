@@ -1,3 +1,4 @@
+import { M68K_TICK, type Transfer } from "./arbiter.js";
 import { MainBus, type BusAccess } from "./bus.js";
 import { parseCartridge, type LoadOptions, type RomInput } from "./cartridge.js";
 import { M68k, type Instruction } from "./m68k.js";
@@ -5,11 +6,17 @@ import type { SoundEvent } from "./soundBus.js";
 
 export type Trace = (event: BusAccess | Instruction) => void;
 
-function boot(input: RomInput, options: LoadOptions, trace?: Trace, soundTrace?: (event: SoundEvent) => void) {
+interface Hooks {
+    trace?: Trace;
+    soundTrace?: (event: SoundEvent) => void;
+    transferTrace?: (transfer: Transfer) => void;
+}
+
+function boot(input: RomInput, options: LoadOptions, { trace, soundTrace, transferTrace }: Hooks) {
     const { rom, info } = parseCartridge(input, options);
-    const bus: MainBus = new MainBus(rom, trace, () => cpu.clocks * 7, soundTrace);
+    const bus: MainBus = new MainBus(rom, trace, () => cpu.clocks * M68K_TICK, soundTrace, transferTrace);
     const cpu = new M68k(bus, trace);
-    cpu.reset();
+    bus.runCPU(cpu, true);
     return { info, cpu, bus };
 }
 
@@ -17,24 +24,29 @@ function boot(input: RomInput, options: LoadOptions, trace?: Trace, soundTrace?:
 export class Genesis {
     private machine: ReturnType<typeof boot>;
     private target = 0;
-    private readonly trace?: Trace;
-    private readonly soundTrace?: (event: SoundEvent) => void;
+    private readonly hooks: Hooks;
 
-    constructor(input: RomInput, options: LoadOptions & { trace?: Trace; soundTrace?: (event: SoundEvent) => void } = {}) {
-        this.trace = options.trace;
-        this.soundTrace = options.soundTrace;
-        this.machine = boot(input, options, this.trace, this.soundTrace);
+    constructor(input: RomInput, options: LoadOptions & Hooks = {}) {
+        const { trace, soundTrace, transferTrace } = options;
+        this.hooks = { trace, soundTrace, transferTrace };
+        this.machine = boot(input, options, this.hooks);
     }
 
     get cartridge() { return this.machine.info; }
     get cpu() { return this.machine.cpu; }
     get bus() { return this.machine.bus; }
-    get masterTicks() { return this.cpu.clocks * 7; }
+    get masterTicks() { return this.cpu.clocks * M68K_TICK; }
 
     loadROM(input: RomInput, options: LoadOptions = {}): void {
         // Install only after both header validation and reset-vector reads succeed.
-        this.machine = boot(input, options, this.trace, this.soundTrace);
+        this.machine = boot(input, options, this.hooks);
         this.target = 0;
+    }
+
+    /** Reserve a main-bus DMA window. The video device owns the transfer data. */
+    scheduleDMA(start: number, ticks: number): void {
+        if (start < this.masterTicks) throw new RangeError("DMA window starts in the past");
+        this.bus.arbiter.scheduleDMA(start, ticks);
     }
 
     step(): number {
@@ -44,7 +56,7 @@ export class Genesis {
     }
 
     private advance(): number {
-        const elapsed = this.cpu.step();
+        const elapsed = this.bus.runCPU(this.cpu);
         this.bus.sound.sync(this.masterTicks);
         return elapsed;
     }

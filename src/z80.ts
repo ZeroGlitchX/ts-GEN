@@ -8,6 +8,14 @@ export interface Z80Bus {
     acknowledge?(kind: "irq" | "nmi"): number;
 }
 
+export interface Z80Cycle {
+    kind: "fetch" | "read" | "write" | "input" | "output" | "irq" | "nmi";
+    address: number;
+    states: number;
+    value?: number;
+}
+
+type Sequence<T> = Generator<Z80Cycle, T, number>;
 type Index = "ix" | "iy" | null;
 const signed = (byte: number) => (byte << 24) >> 24;
 const CONDITIONS = [Z, C, PV, S];
@@ -106,73 +114,73 @@ export class Z80 {
         this.state.r = (r & 0x80) | ((r + 1) & 0x7f);
     }
 
-    private fetch(): number {
-        const value = this.bus.read(this.state.pc, "fetch");
+    private *fetch(): Sequence<number> {
+        const value = yield { kind: "fetch", address: this.state.pc, states: 4 };
         this.tStates += 4;
         this.refresh();
         this.state.pc = (this.state.pc + 1) & 0xffff;
         return value;
     }
 
-    private read(address: number): number {
-        const value = this.bus.read(address & 0xffff, "read");
+    private *read(address: number): Sequence<number> {
+        const value = yield { kind: "read", address: address & 0xffff, states: 3 };
         this.tStates += 3;
         return value;
     }
 
-    private write(address: number, value: number): void {
-        this.bus.write(address & 0xffff, value & 255);
+    private *write(address: number, value: number): Sequence<void> {
+        yield { kind: "write", address: address & 0xffff, value: value & 255, states: 3 };
         this.tStates += 3;
     }
 
-    private input(port: number): number {
-        const value = this.bus.input(port);
+    private *input(port: number): Sequence<number> {
+        const value = yield { kind: "input", address: port, states: 4 };
         this.tStates += 4;
         return value;
     }
 
-    private output(port: number, value: number): void {
-        this.bus.output(port, value);
+    private *output(port: number, value: number): Sequence<void> {
+        yield { kind: "output", address: port, value, states: 4 };
         this.tStates += 4;
     }
 
-    private nextByte(): number {
-        const value = this.read(this.state.pc);
+    private *nextByte(): Sequence<number> {
+        const value = yield* this.read(this.state.pc);
         this.state.pc = (this.state.pc + 1) & 0xffff;
         return value;
     }
 
-    private nextWord(): number {
-        const low = this.nextByte();
-        return low | (this.nextByte() << 8);
+    private *nextWord(): Sequence<number> {
+        const low = yield* this.nextByte();
+        return low | ((yield* this.nextByte()) << 8);
     }
 
-    private readWord(address: number): number {
-        return this.read(address) | (this.read(address + 1) << 8);
+    private *readWord(address: number): Sequence<number> {
+        return (yield* this.read(address)) | ((yield* this.read(address + 1)) << 8);
     }
 
-    private writeWord(address: number, value: number): void {
-        this.write(address, value);
-        this.write(address + 1, value >>> 8);
+    private *writeWord(address: number, value: number): Sequence<void> {
+        yield* this.write(address, value);
+        yield* this.write(address + 1, value >>> 8);
     }
 
-    private indirect(delay = 5): number {
+    private *indirect(delay = 5): Sequence<number> {
         if (!this.index) return this.hl;
-        this.state.wz = (this.pairHL + signed(this.nextByte())) & 0xffff;
+        this.state.wz = (this.pairHL + signed(yield* this.nextByte())) & 0xffff;
         this.tStates += delay;
         return this.state.wz;
     }
 
-    private push(value: number): void {
+    private *push(value: number): Sequence<void> {
         const s = this.state;
         s.sp = (s.sp - 1) & 0xffff;
-        this.write(s.sp, value >>> 8);
+        yield* this.write(s.sp, value >>> 8);
         s.sp = (s.sp - 1) & 0xffff;
-        this.write(s.sp, value);
+        yield* this.write(s.sp, value);
     }
 
-    private pop(): number {
-        const value = this.readWord(this.state.sp);
+    private *pop(): Sequence<number> {
+        const value = yield* this.readWord(this.state.sp);
         this.state.sp = (this.state.sp + 2) & 0xffff;
         return value;
     }
@@ -190,6 +198,25 @@ export class Z80 {
 
     /** One instruction, one block iteration, one interrupt entry or one halted M1. */
     step(): number {
+        const sequence = this.instruction();
+        let current = sequence.next();
+        while (!current.done) {
+            const { kind, address, value } = current.value;
+            let data = 0;
+            switch (kind) {
+                case "read": case "fetch": data = this.bus.read(address, kind); break;
+                case "write": this.bus.write(address, value!); break;
+                case "input": data = this.bus.input(address); break;
+                case "output": this.bus.output(address, value!); break;
+                case "nmi": case "irq": data = this.bus.acknowledge?.(kind) ?? 0xff; break;
+            }
+            current = sequence.next(data);
+        }
+        return current.value;
+    }
+
+    /** Suspend before each machine cycle. The caller supplies data at transfer completion. */
+    *instruction(): Sequence<number> {
         const start = this.tStates;
         const s = this.state;
         const irq = s.irq && s.iff1 && !s.eiDelay;
@@ -200,83 +227,83 @@ export class Z80 {
         if (s.p && (irq || nmi)) s.f &= ~PV;
         s.p = false;
         if (nmi || irq) {
-            this.interrupt(nmi);
+            yield* this.interrupt(nmi);
         } else if (s.halted) {
-            this.bus.read(s.pc, "fetch");
+            yield { kind: "fetch", address: s.pc, states: 4 };
             this.refresh();
             this.tStates += 4;
         } else {
-            this.decode(this.fetch());
+            yield* this.decode(yield* this.fetch());
         }
         return this.tStates - start;
     }
 
-    private interrupt(nmi: boolean): void {
+    private *interrupt(nmi: boolean): Sequence<void> {
         const s = this.state;
         s.halted = false;
         s.iff1 = false;
         if (nmi) s.nmiPending = false;
         else s.iff2 = false;
-        const vector = this.bus.acknowledge?.(nmi ? "nmi" : "irq") ?? 0xff;
+        const vector = yield { kind: nmi ? "nmi" : "irq", address: s.pc, states: nmi ? 5 : s.im === 0 ? 6 : 7 };
         this.refresh();
         if (!nmi && s.im === 0) {
             // The device supplies the opcode instead of a normal M1 fetch.
             this.tStates += 6;
-            this.decode(vector);
+            yield* this.decode(vector);
             return;
         }
         this.tStates += nmi ? 5 : 7;
-        this.push(s.pc);
+        yield* this.push(s.pc);
         if (nmi) this.jump(0x66);
         else if (s.im === 1) this.jump(0x38);
-        else this.jump(this.readWord((s.i << 8) | vector));
+        else this.jump(yield* this.readWord((s.i << 8) | vector));
     }
 
-    private decode(op: number): void {
+    private *decode(op: number): Sequence<void> {
         this.index = null;
         // Last prefix wins. An entire address space of prefixes cannot retire.
         for (let count = 0; op === 0xdd || op === 0xfd; count++) {
             if (count === 0x10000) throw new Error("Z80 prefix stream spans the address space");
             this.index = op === 0xdd ? "ix" : "iy";
             this.previousQ = 0;
-            op = this.fetch();
+            op = yield* this.fetch();
         }
         if (op === 0xed) {
             this.index = null;
-            this.extended(this.fetch());
+            yield* this.extended(yield* this.fetch());
         } else if (op === 0xcb) {
             if (this.index) {
-                const address = this.indirect(0);
-                const operation = this.nextByte(); // final indexed opcode is not M1
+                const address = yield* this.indirect(0);
+                const operation = yield* this.nextByte(); // final indexed opcode is not M1
                 this.tStates += 2;
-                this.bits(operation, address);
+                yield* this.bits(operation, address);
             } else {
-                this.bits(this.fetch(), this.hl);
+                yield* this.bits(yield* this.fetch(), this.hl);
             }
         } else {
-            this.base(op);
+            yield* this.base(op);
         }
     }
 
     // Decode the standard x/y/z opcode fields. y splits into pair p and bit q.
-    private base(op: number): void {
+    private *base(op: number): Sequence<void> {
         const s = this.state;
         const x = op >>> 6, y = (op >>> 3) & 7, z = op & 7;
         const p = y >>> 1, q = y & 1;
         if (x === 1) {
             if (op === 0x76) s.halted = true;
             // Indexed memory forms use real H/L on the register side.
-            else if (z === 6) this.setReg(y, this.read(this.indirect()), null);
-            else if (y === 6) this.write(this.indirect(), this.reg(z, null));
+            else if (z === 6) this.setReg(y, yield* this.read(yield* this.indirect()), null);
+            else if (y === 6) yield* this.write(yield* this.indirect(), this.reg(z, null));
             else this.setReg(y, this.reg(z));
             return;
         }
         if (x === 2) {
-            this.alu(y, z === 6 ? this.read(this.indirect()) : this.reg(z));
+            this.alu(y, z === 6 ? (yield* this.read(yield* this.indirect())) : this.reg(z));
             return;
         }
         if (x === 3) {
-            this.control(y, z, p, q);
+            yield* this.control(y, z, p, q);
             return;
         }
         switch (z) {
@@ -290,7 +317,7 @@ export class Z80 {
                     this.tStates++;
                     s.b = (s.b - 1) & 255;
                 }
-                const delta = signed(this.nextByte());
+                const delta = signed(yield* this.nextByte());
                 if (y === 2 ? s.b !== 0 : y === 3 || this.condition(y - 4)) {
                     this.tStates += 5;
                     this.jump(s.pc + delta);
@@ -298,10 +325,10 @@ export class Z80 {
                 break;
             case 1:
                 if (q) this.add16(this.pair(p), false, false);
-                else this.setPair(p, this.nextWord());
+                else this.setPair(p, yield* this.nextWord());
                 break;
             case 2:
-                this.loadIndirect(p, q !== 0);
+                yield* this.loadIndirect(p, q !== 0);
                 break;
             case 3:
                 this.setPair(p, this.pair(p) + (q ? -1 : 1));
@@ -309,24 +336,24 @@ export class Z80 {
                 break;
             case 4:
             case 5: {
-                const address = y === 6 ? this.indirect() : 0;
-                const value = y === 6 ? this.read(address) : this.reg(y);
+                const address = y === 6 ? (yield* this.indirect()) : 0;
+                const value = y === 6 ? (yield* this.read(address)) : this.reg(y);
                 const result = (value + (z === 4 ? 1 : -1)) & 255;
                 const flags = z === 4 ? addFlags(value, 1, value + 1) : subFlags(value, 1, value - 1);
                 this.flags((flags & ~C) | (s.f & C));
                 if (y === 6) {
                     this.tStates++;
-                    this.write(address, result);
+                    yield* this.write(address, result);
                 } else this.setReg(y, result);
                 break;
             }
             case 6:
                 if (y === 6) {
-                    const address = this.indirect(0);
-                    const value = this.nextByte();
+                    const address = yield* this.indirect(0);
+                    const value = yield* this.nextByte();
                     if (this.index) this.tStates += 2;
-                    this.write(address, value);
-                } else this.setReg(y, this.nextByte());
+                    yield* this.write(address, value);
+                } else this.setReg(y, yield* this.nextByte());
                 break;
             case 7:
                 this.accumulator(y);
@@ -334,32 +361,32 @@ export class Z80 {
         }
     }
 
-    private loadIndirect(pair: number, load: boolean): void {
+    private *loadIndirect(pair: number, load: boolean): Sequence<void> {
         const s = this.state;
-        const address = pair < 2 ? this.pair(pair) : this.nextWord();
+        const address = pair < 2 ? this.pair(pair) : yield* this.nextWord();
         s.wz = (address + 1) & 0xffff;
         if (pair === 2) {
-            if (load) this.pairHL = this.readWord(address);
-            else this.writeWord(address, this.pairHL);
-        } else if (load) s.a = this.read(address);
+            if (load) this.pairHL = yield* this.readWord(address);
+            else yield* this.writeWord(address, this.pairHL);
+        } else if (load) s.a = yield* this.read(address);
         else {
-            this.write(address, s.a);
+            yield* this.write(address, s.a);
             s.wz = (s.a << 8) | (s.wz & 255);
         }
     }
 
-    private control(y: number, z: number, p: number, q: number): void {
+    private *control(y: number, z: number, p: number, q: number): Sequence<void> {
         const s = this.state;
         switch (z) {
             case 0: // conditional RET
                 this.tStates++;
-                if (this.condition(y)) this.jump(this.pop());
+                if (this.condition(y)) this.jump(yield* this.pop());
                 break;
             case 1:
                 if (!q) {
-                    if (p === 3) this.af = this.pop();
-                    else this.setPair(p, this.pop());
-                } else if (p === 0) this.jump(this.pop());
+                    if (p === 3) this.af = yield* this.pop();
+                    else this.setPair(p, yield* this.pop());
+                } else if (p === 0) this.jump(yield* this.pop());
                 else if (p === 1) { // EXX
                     [this.bc, s.bcAlt] = [s.bcAlt, this.bc];
                     [this.de, s.deAlt] = [s.deAlt, this.de];
@@ -371,29 +398,29 @@ export class Z80 {
                 }
                 break;
             case 2:
-                s.wz = this.nextWord();
+                s.wz = yield* this.nextWord();
                 if (this.condition(y)) s.pc = s.wz;
                 break;
             case 3:
                 switch (y) {
-                    case 0: this.jump(this.nextWord()); break;
+                    case 0: this.jump(yield* this.nextWord()); break;
                     case 2: {
-                        const port = (s.a << 8) | this.nextByte();
-                        this.output(port, s.a);
+                        const port = (s.a << 8) | (yield* this.nextByte());
+                        yield* this.output(port, s.a);
                         s.wz = (s.a << 8) | ((port + 1) & 255);
                         break;
                     }
                     case 3: {
-                        const port = (s.a << 8) | this.nextByte();
-                        s.a = this.input(port);
+                        const port = (s.a << 8) | (yield* this.nextByte());
+                        s.a = yield* this.input(port);
                         s.wz = (port + 1) & 0xffff;
                         break;
                     }
                     case 4: { // EX (SP),HL/IX/IY writes high byte first
-                        const value = this.readWord(s.sp);
+                        const value = yield* this.readWord(s.sp);
                         this.tStates++;
-                        this.write(s.sp + 1, this.pairHL >>> 8);
-                        this.write(s.sp, this.pairHL);
+                        yield* this.write(s.sp + 1, this.pairHL >>> 8);
+                        yield* this.write(s.sp, this.pairHL);
                         this.tStates += 2;
                         this.pairHL = s.wz = value;
                         break;
@@ -407,20 +434,20 @@ export class Z80 {
             case 5:
                 if (z === 5 && !q) {
                     this.tStates++;
-                    this.push(p === 3 ? this.af : this.pair(p));
+                    yield* this.push(p === 3 ? this.af : this.pair(p));
                 } else {
-                    s.wz = this.nextWord();
+                    s.wz = yield* this.nextWord();
                     if (z === 5 || this.condition(y)) {
                         this.tStates++;
-                        this.push(s.pc);
+                        yield* this.push(s.pc);
                         s.pc = s.wz;
                     }
                 }
                 break;
-            case 6: this.alu(y, this.nextByte()); break;
+            case 6: this.alu(y, yield* this.nextByte()); break;
             case 7: // RST
                 this.tStates++;
-                this.push(s.pc);
+                yield* this.push(s.pc);
                 this.jump(y * 8);
                 break;
         }
@@ -506,10 +533,10 @@ export class Z80 {
         return result;
     }
 
-    private bits(op: number, address: number): void {
+    private *bits(op: number, address: number): Sequence<void> {
         const x = op >>> 6, y = (op >>> 3) & 7, z = op & 7;
         const memory = this.index !== null || z === 6;
-        const value = memory ? this.read(address) : this.reg(z);
+        const value = memory ? (yield* this.read(address)) : this.reg(z);
         if (memory) this.tStates++;
         if (x === 1) { // BIT takes X/Y from WZ high on memory forms.
             const xy = (memory ? this.state.wz >>> 8 : value) & XY;
@@ -519,37 +546,37 @@ export class Z80 {
         }
         const result = x === 0 ? this.rotate(y, value)
             : x === 2 ? value & ~(1 << y) : value | (1 << y);
-        if (memory) this.write(address, result);
+        if (memory) yield* this.write(address, result);
         if (z !== 6) this.setReg(z, result, null);
     }
 
-    private extended(op: number): void {
+    private *extended(op: number): Sequence<void> {
         const s = this.state;
         const y = (op >>> 3) & 7, z = op & 7;
         const pair = y >>> 1;
         if ((op & 0xe4) === 0xa0) {
-            this.block(z, op & 8 ? -1 : 1, Boolean(op & 16));
+            yield* this.block(z, op & 8 ? -1 : 1, Boolean(op & 16));
             return;
         }
         if ((op & 0xc0) !== 0x40) return; // unassigned ED encodings are two-byte NOPs
         switch (z) {
             case 0: {
                 s.wz = (this.bc + 1) & 0xffff;
-                const value = this.input(this.bc);
+                const value = yield* this.input(this.bc);
                 if (y !== 6) this.setReg(y, value);
                 this.flags(sz(value) | parity(value) | (s.f & C));
                 break;
             }
             case 1:
                 s.wz = (this.bc + 1) & 0xffff;
-                this.output(this.bc, y === 6 ? 0 : this.reg(y));
+                yield* this.output(this.bc, y === 6 ? 0 : this.reg(y));
                 break;
             case 2: this.add16(this.pair(pair), true, !(y & 1)); break;
             case 3: {
-                const address = this.nextWord();
+                const address = yield* this.nextWord();
                 s.wz = (address + 1) & 0xffff;
-                if (y & 1) this.setPair(pair, this.readWord(address));
-                else this.writeWord(address, this.pair(pair));
+                if (y & 1) this.setPair(pair, yield* this.readWord(address));
+                else yield* this.writeWord(address, this.pair(pair));
                 break;
             }
             case 4: // NEG and aliases
@@ -557,7 +584,7 @@ export class Z80 {
                 s.a = -s.a & 255;
                 break;
             case 5: // RETN/RETI
-                this.jump(this.pop());
+                this.jump(yield* this.pop());
                 s.iff1 = s.iff2;
                 break;
             case 6: s.im = [0, 0, 1, 2][y & 3]; break;
@@ -572,9 +599,9 @@ export class Z80 {
                         this.flags(sz(s.a) | (s.iff2 ? PV : 0) | (s.f & C));
                     }
                 } else if (y < 6) { // RRD/RLD
-                    const value = this.read(this.hl);
+                    const value = yield* this.read(this.hl);
                     this.tStates += 4;
-                    this.write(this.hl, y === 4 ? (s.a << 4) | (value >>> 4) : (value << 4) | (s.a & 15));
+                    yield* this.write(this.hl, y === 4 ? (s.a << 4) | (value >>> 4) : (value << 4) | (s.a & 15));
                     s.a = (s.a & 0xf0) | (y === 4 ? value & 15 : value >>> 4);
                     s.wz = (this.hl + 1) & 0xffff;
                     this.flags(sz(s.a) | parity(s.a) | (s.f & C));
@@ -585,15 +612,15 @@ export class Z80 {
 
     // Each repetition returns through the instruction boundary so interrupts
     // can intervene and both opcode bytes are fetched again on the next step.
-    private block(operation: number, direction: number, repeat: boolean): void {
+    private *block(operation: number, direction: number, repeat: boolean): Sequence<void> {
         const s = this.state;
         let flags: number;
         if (operation < 2) {
-            const value = this.read(this.hl);
+            const value = yield* this.read(this.hl);
             this.hl += direction;
             this.bc--;
             if (operation === 0) { // LDI/LDD
-                this.write(this.de, value);
+                yield* this.write(this.de, value);
                 this.de += direction;
                 this.tStates += 2;
                 flags = (s.f & (S | Z | C)) | blockXY(s.a + value);
@@ -613,16 +640,16 @@ export class Z80 {
             let data: number, total: number;
             if (operation === 2) { // INI/IND use BC before decrementing B
                 s.wz = (this.bc + direction) & 0xffff;
-                data = this.input(this.bc);
-                this.write(this.hl, data);
+                data = yield* this.input(this.bc);
+                yield* this.write(this.hl, data);
                 this.hl += direction;
                 s.b = (s.b - 1) & 255;
                 total = data + ((s.c + direction) & 255);
             } else { // OUTI/OUTD use BC after decrementing B
-                data = this.read(this.hl);
+                data = yield* this.read(this.hl);
                 this.hl += direction;
                 s.b = (s.b - 1) & 255;
-                this.output(this.bc, data);
+                yield* this.output(this.bc, data);
                 s.wz = (this.bc + direction) & 0xffff;
                 total = data + s.l;
             }

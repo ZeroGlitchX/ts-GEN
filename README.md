@@ -2,7 +2,7 @@
 
 A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and an offline browser preview. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
 
-**Milestone 2 · Both processors run.** The 68000 boots a generated cartridge, uploads a Z80 program and reads its results back through the sound bus. The core also emulates two three-button controller ports. [The console preview](index.html) still opens without a build. Video, sound synthesis and browser gameplay are ahead.
+**Milestone 2.5 · Bus timing and arbitration.** The 68000 boots a generated cartridge, uploads a Z80 program and reads its results back through the sound bus. The core also emulates two three-button controller ports. [The console preview](index.html) still opens without a build. Video, sound synthesis and browser gameplay are ahead.
 
 ## Run the diagnostics
 
@@ -14,11 +14,14 @@ npm run typecheck
 npm test
 npm run trace
 npm run handoff
+npm run timing
 ```
 
 Both programs [generate their cartridges in memory](scripts/fixture.mjs). No game files are required.
 
 **`npm run handoff`** prints the Z80 bus timeline. Look for `$5A $A5 $01` at the end. The first byte comes from the Z80 routine, the second from cartridge address `$8123` through the bank window, and the last tells the 68000 the routine finished. The [handoff tests](tests/sound.test.mjs) repeat this exchange with different time slices and replay it from a partially loaded bank register.
+
+**`npm run timing`** compares the same exchange with and without a scheduled 700-tick DMA hold. The Z80 can pause between transfers of a single instruction. Both CPUs wait when they need the shared bus. The diagnostic also reruns both schedules one master tick at a time and checks every transaction. [Timing assumptions and limits](docs/TECHNICAL.md#bus-timing-and-arbitration) explain which delays are modeled.
 
 **`npm run trace`** runs the first 16 KiB cartridge in both raw and interleaved form. Each should have the same SHA-256 digest and leave `$1234` at `$FF0000` and its mirror `$E00000`. The next instruction address should be `$000208` after **30 CPU clocks** (210 master ticks), excluding reset and waits. [See the instruction bytes and timing](docs/TECHNICAL.md#first-cpu-test).
 

@@ -26,9 +26,9 @@ test("68000 uploads code, releases the Z80 and recovers both signatures on the s
         assert.deepEqual(events.filter(e => e.action === "bank").map(e => e.value),
             [256, 128, 64, 32, 16, 8, 4, 2, 1]);
         assert.deepEqual(events.slice(-3), [
-            { tick: 13328, action: "request" },
-            { tick: 13328, action: "wait", value: 10 },
-            { tick: 13338, action: "grant" }
+            { tick: 13937, action: "request" },
+            { tick: 13937, action: "wait" },
+            { tick: 13980, action: "grant", value: 43 }
         ]);
         return { events, masterTicks, pc: cpu.pc, sound: bus.sound.snapshot() };
     }
@@ -41,20 +41,26 @@ test("68000 uploads code, releases the Z80 and recovers both signatures on the s
 test("replay after the fourth serial bit reproduces the bank, grant, HALT and signatures", () => {
     const events = [];
     const machine = new Genesis(handoffCartridge(), { soundTrace: event => events.push(event) });
-    machine.runTicks(10100);
+    machine.runTicks(10800);
     const { sound } = machine.bus;
     const saved = sound.snapshot();
     assert.equal(saved.bank, 32);
     assert.equal(saved.ram[0x1ffe], 0);
     events.length = 0;
-    machine.runTicks(9900);
+    machine.runTicks(9200);
     const final = sound.snapshot();
     const expected = events.splice(0);
     assert.equal(final.ram[0x1ffe], 0xa5);
-    sound.restore(saved);
-    sound.request(true, 13328);
-    sound.sync(machine.masterTicks);
-    assert.deepEqual(sound.snapshot(), final);
+    // Recreate the same main bus timeline. Restore into a deliberately disturbed Z80.
+    const replay = new Genesis(handoffCartridge(), { soundTrace: event => events.push(event) });
+    replay.runTicks(10800);
+    replay.bus.sound.write(0x6000, 1);
+    replay.bus.sound.cpu.state.pc = 0;
+    replay.bus.sound.restore(saved);
+    events.length = 0;
+    replay.runTicks(9200);
+    assert.deepEqual(replay.bus.sound.snapshot(), final);
+    assert.deepEqual(signatures(replay.bus), signatures(machine.bus));
     assert.deepEqual(events, expected);
     assert.equal(saved.ram[0x1ffe], 0);
 });
@@ -79,19 +85,21 @@ test("BUSREQ and active-low RESET gate sound RAM, preserve it across reset and r
     assert.equal(bus.read8(ram), 0x76);
     bus.write8(request, 0);
     bus.write8(ram, 0);
-    bus.sound.sync(1);
+    bus.sound.sync(59);
+    assert.equal(bus.sound.cpu.state.halted, false);
+    bus.sound.sync(60);
     assert.equal(bus.sound.cpu.state.halted, true);
     assert.equal(bus.sound.cpu.tStates, 4);
 });
 
-test("a running Z80 finishes its instruction before grant, and the request can be cancelled", () => {
+test("a running Z80 finishes its machine cycle before grant, and the request can be cancelled", () => {
     const { sound } = new Genesis(testCartridge()).bus;
     sound.reset(false, 0);
     sound.request(true, 1); // NOP occupies ticks 0..59
     assert.equal(sound.hasBus, false);
     sound.request(false, 20);
     sound.sync(61);
-    assert.equal(sound.cpu.tStates, 8);
+    assert.equal(sound.cpu.tStates, 4);
     sound.request(true, 62);
     sound.sync(119);
     assert.equal(sound.hasBus, false);
@@ -100,7 +108,9 @@ test("a running Z80 finishes its instruction before grant, and the request can b
     sound.sync(2000);
     assert.equal(sound.cpu.tStates, 8);
     sound.request(false, 2000);
-    sound.sync(2001);
+    sound.sync(2069);
+    assert.equal(sound.cpu.tStates, 8);
+    sound.sync(2070);
     assert.equal(sound.cpu.tStates, 12);
 });
 

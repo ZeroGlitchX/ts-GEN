@@ -1,3 +1,5 @@
+import { Arbiter, M68K_TICK, MAIN_TRANSFER, type Transfer } from "./arbiter.js";
+import type { M68k } from "./m68k.js";
 import { IO } from "./io.js";
 import { SoundBus, type SoundEvent } from "./soundBus.js";
 
@@ -27,9 +29,27 @@ export class MainBus {
     readonly io = new IO();
     readonly sound: SoundBus;
 
+    readonly arbiter: Arbiter;
+    private active?: M68k;
+    private waitTicks = 0;
+
     constructor(private readonly rom: Uint8Array, private readonly trace?: (event: BusAccess) => void,
-        private readonly now: () => number = () => 0, soundTrace?: (event: SoundEvent) => void) {
-        this.sound = new SoundBus(rom, this.ram, soundTrace);
+        private readonly now: () => number = () => 0, soundTrace?: (event: SoundEvent) => void,
+        transferTrace?: (transfer: Transfer) => void) {
+        this.arbiter = new Arbiter(transferTrace);
+        this.sound = new SoundBus(rom, this.ram, soundTrace, this.arbiter);
+    }
+
+    /** Host accesses outside an executing CPU never consume bus time. */
+    runCPU(cpu: M68k, reset = false): number {
+        this.active = cpu;
+        try {
+            if (!reset) return cpu.step();
+            cpu.reset();
+            return 0;
+        } finally {
+            this.active = undefined;
+        }
     }
 
     resetDevices(): void {
@@ -39,7 +59,23 @@ export class MainBus {
     }
 
     private sync(address: number): void {
-        if (address >= 0xa00000) this.sound.sync(this.now());
+        if (this.active) {
+            const start = this.now() - MAIN_TRANSFER;
+            this.sound.sync(start);
+            const latency = (address >>> 16) === 0xa0 && this.sound.hasBus ? M68K_TICK : 0;
+            this.waitTicks = this.arbiter.main(start, latency);
+            this.active.clocks += this.waitTicks / M68K_TICK;
+        }
+        this.sound.sync(this.now());
+    }
+
+    private record(access: BusAccess["access"], width: 8 | 16, address: number, value: number): void {
+        if (this.active && this.arbiter.trace) {
+            const tick = this.now();
+            this.arbiter.trace({ owner: "m68k", access, width, address, value,
+                start: tick - MAIN_TRANSFER - this.waitTicks, tick, waitTicks: this.waitTicks });
+        }
+        this.trace?.({ type: "bus", access, width, address, value });
     }
 
     peek8(address: number): number {
@@ -63,7 +99,7 @@ export class MainBus {
         address &= ADDRESS_MASK;
         this.sync(address);
         const value = this.peek8(address);
-        this.trace?.({ type: "bus", access: "read", width: 8, address, value });
+        this.record("read", 8, address, value);
         return value;
     }
 
@@ -72,7 +108,7 @@ export class MainBus {
         this.sync(address);
         // A branch at the last ROM word can discard a speculative fetch past the chip.
         const value = access === "fetch" && address === this.rom.length ? 0xffff : this.peek16(address);
-        this.trace?.({ type: "bus", access, width: 16, address, value });
+        this.record(access, 16, address, value);
         return value;
     }
 
@@ -101,7 +137,7 @@ export class MainBus {
         this.sync(address);
         if (address >= RAM_BASE) this.ram[address & 0xffff] = value;
         else this.deviceWrite(address, value, false);
-        this.trace?.({ type: "bus", access: "write", width: 8, address, value });
+        this.record("write", 8, address, value);
     }
 
     write16(address: number, value: number): void {
@@ -114,6 +150,6 @@ export class MainBus {
             this.ram[offset] = value >>> 8;
             this.ram[offset + 1] = value & 0xff;
         } else this.deviceWrite(address, value, true);
-        this.trace?.({ type: "bus", access: "write", width: 16, address, value });
+        this.record("write", 16, address, value);
     }
 }

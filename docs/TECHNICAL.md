@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Implementation plan](PLAN.md) · [First CPU test](#first-cpu-test)
 
-**Status** — Milestone 2 runs the MC68000, Z80, cartridge, memory and three-button controller ports in Node. The browser remains a separate preview. The VDP, audio chips, persistent saves and browser integration are planned.
+**Status** — Milestone 2.5 runs the MC68000, Z80, cartridge, memory and three-button controller ports in Node. The browser remains a separate preview. The VDP, audio chips, persistent saves and browser integration are planned.
 
 ## What exists today
 
@@ -13,7 +13,8 @@
 | [cartridge.ts](../src/cartridge.ts) | Owns the normalized payload, header, reset checks, warnings and SHA-256 identity. Extra memory is metadata only. |
 | [bus.ts](../src/bus.ts) | Big-endian byte and word access, paired reads, 24-bit addresses, linear ROM and mirrored work RAM. Misaligned words, ROM writes and unmapped devices stop with diagnostics. |
 | [m68k.ts](../src/m68k.ts), [m68kTiming.ts](../src/m68kTiming.ts) | Original 68000 instruction families, addressing, flags, prefetch, user and supervisor stacks, exceptions and autovectored interrupts. |
-| [z80.ts](../src/z80.ts), [z80Flags.ts](../src/z80Flags.ts) | Z80 instruction execution and flag behavior adapted from ts-SMS. |
+| [z80.ts](../src/z80.ts), [z80Flags.ts](../src/z80Flags.ts) | Resumable Z80 machine cycles, instruction stepping and flags adapted from ts-SMS. |
+| [arbiter.ts](../src/arbiter.ts) | Main-bus ownership, CPU phase, refresh, DMA reservations and per-transfer timing. |
 | [soundBus.ts](../src/soundBus.ts) | Sound RAM, reset, arbitration, serial bank, cartridge reads, work RAM writes and sound subsystem snapshots. |
 | [io.ts](../src/io.ts) | Overseas NTSC version register, data latches, pin direction and two configurable three-button ports. |
 | [genesis.ts](../src/genesis.ts) | Candidate machine replacement, instruction stepping and master tick budgets. |
@@ -102,7 +103,7 @@ Browser host ── input, canvas, audio queue, storage
 
 | Proposed module | Responsibility | First independent check |
 | --- | --- | --- |
-| `src/genesis.ts`, `src/clock.ts` | Profile, power, events and device synchronization | Splitting an interval into small steps gives identical state |
+| `src/genesis.ts`, `src/arbiter.ts` | Profile, power, events and device synchronization | Splitting an interval into small steps gives identical state |
 | `src/cartridge.ts` | Normalize bytes, inspect header, select board and hash payload | One payload across four file variants |
 | `src/m68k.ts`, `src/bus.ts` | Registers, decoder, exceptions, byte lanes and wait states | Vector reads, word store and RAM alias |
 | `src/z80.ts`, `src/soundBus.ts` | Sound program execution, bus ownership and bank mapping | Upload, exchange signatures and halt |
@@ -180,9 +181,28 @@ Use one integer master clock. The initial values below follow the [Genesis Plus 
 | Standard scanline | 3,420 ticks, 228 Z80 T-states and a fractional 68000 budget |
 | Frame | 262 lines, 896,040 ticks, approximately 59.92274 Hz |
 
-`Genesis.step()` runs one 68000 instruction, exception entry or stopped interval. `Genesis.runTicks(n)` accumulates a master tick deadline, finishing any instruction already started and charging the overshoot against the next slice. Calling `step()` explicitly starts a fresh budget at the resulting boundary. Shared accesses and instruction ends synchronize the sound bus. A Z80 instruction starts only if its scheduled tick precedes the synchronization time. A same-tick 68000 line change therefore precedes a new Z80 instruction. An outstanding request takes effect when the current Z80 instruction ends.
+`Genesis.step()` runs one 68000 instruction, exception entry or stopped interval. `Genesis.runTicks(n)` accumulates a master tick deadline, finishing any instruction already started and charging the overshoot against the next slice. Calling `step()` explicitly starts a fresh budget at the resulting boundary. Each 68000 bus access synchronizes the Z80 before it starts and again at completion. Instruction ends synchronize any remaining internal time. At the same tick, a finishing Z80 transfer precedes a main CPU line change, which precedes the next Z80 cycle.
 
-This is an instruction-level model. Z80 effects are applied when its instruction starts. Electrical BUSACK latency, cross-bus wait states, exact divider phase after reset, open-bus values and future DMA stalls still need measurement.
+### Bus timing and arbitration
+
+The [timing tests](../tests/timing.test.mjs) use integer master ticks. `transferTrace` reports the owner, access type, width, address, value, start, completion tick and extra wait ticks for CPU transactions. A Z80 window access also reports the mapped address. The four reset-vector reads and two initial prefetch reads occupy negative ticks ending at zero. This convention excludes reset setup from program execution budgets. Debugger peeks and direct host accesses consume no ticks.
+
+- **Z80 handoff.** The [Zilog CPU manual, Figure 8](https://www.zilog.com/docs/z80/z80cpu_um.pdf#page=33) describes BUSREQ sampling on the rising edge of the final T-state of a machine cycle. The Z80 decoder yields each bus operation and receives data when the transfer finishes. A request present at the sample and held through completion can pause an instruction before its next operand. Release aligns the next cycle to the 15-tick grid. Releasing reset with a pending request grants immediately in this profile.
+- **Sound window.** An owned `$A0xxxx` byte or word transfer costs the 68000 one extra clock. This follows the [Genesis Plus GX read and write handlers](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/mem68k.c#L141-L182).
+- **Shared bus.** The timing model follows [Kabuto’s Model 1 measurements](https://www.plutiedev.com/mirror/kabuto-hardware-notes), “The bus system” and note 1. A banked request allows an active 68000 transfer to finish. The arbiter accounts for grant, transfer, phase within a seven-tick clock and the distinct release edges seen by each CPU. It also charges two clocks on the first transfer starting after each 128-clock refresh boundary. In a sweep across 28 relative offsets of an ordinary word cycle, the modeled costs span 2–4 Z80 T-states and 10–12 main CPU clocks. `sound.waitStates` counts completed Z80 waits separately from the decoder’s `tStates`.
+- **Memory DMA.** `machine.scheduleDMA(start, ticks)` reserves a main-bus interval including its start and excluding its end. Submit nonoverlapping windows in time order before the affected accesses. Local Z80 transactions continue. Both CPUs defer shared transfers that would cross the window. The VDP will supply the real intervals and data in Milestone 3. Video RAM fill and copy use a separate path inside the VDP.
+
+Run `npm run timing` for a direct comparison. The generated cartridge now releases BUSREQ at tick 9,457. Without DMA, the final request at 13,937 waits 43 ticks. The second run reserves ticks 11,760 through 12,459. All times below are model outputs.
+
+| Event | Normal | With DMA reservation |
+| --- | ---: | ---: |
+| Z80 cartridge read completes | 11,925 | 12,570 |
+| Z80 wait on that read | 45 | 690 |
+| Total 68000 wait | 644 | 1,386 |
+| Final BUSACK | 13,980 | 14,745 |
+| Local, banked, ready | `$5A $A5 $01` | `$5A $A5 $01` |
+
+**Limits.** Board-level timing remains provisional. The scheduler models bus transfers and internal instruction delays, with no per-pin waveform simulation. An idle main bus uses the next clock edge for arbitration. Near-future 68000 accesses, refresh phase at power-on, board-specific DMA corruption, and VDP FIFO stalls still need comparison. The 68000 finishes an instruction even when the host asks for a shorter slice. A deterministic replay proves repeatability within this model.
 
 On the 68000, preserve X separately from C, distinct user and supervisor stacks, the interrupt mask, pending interrupts and prefetch state. Cover the original addressing modes, PC-relative displacements, MOVEM ordering, read-modify-write operations and variable multiply/divide timings. Exercise privilege, illegal instruction, divide-by-zero, address error, STOP wake and RTE paths. An unimplemented legal instruction must be distinguishable from an illegal opcode.
 
@@ -200,7 +220,7 @@ Use Sega’s system I/O section with [Plutiedev’s Z80 startup sequence](https:
 
 For each bank write, compute `bank = (bank >>> 1) | ((data & 1) << 8)`. Nine writes, least significant bit first, select address bits A15–A23. Resolve a window access to `(bank << 15) | (address & 0x7fff)`. Use [Z80-specific decoding](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/memz80.c#L115-L218) so reads and writes can have different permissions.
 
-**[Handoff test](../tests/sound.test.mjs)** — Run `npm run handoff` to see the event timeline. Generate a 64 KiB cartridge with `$A5` at offset `$8123`. The uploaded Z80 program writes one followed by eight zeroes to the bank register, reads `$8123` and stores the result at `$1FFE`. Write a ready flag last and halt. After reacquiring the bus, the 68000 should see `$A5` at `$A01FFE`. The [fixture](../scripts/fixture.mjs) also stores `$5A` at `$1FFC` and `$01` at `$1FFF`. The 68000 copies these three bytes to the corresponding offsets of `$FF0000`. The test restores sound RAM, CPU state, timing, bank and line state after the fourth bank write and replays the same bus request. This snapshot covers the sound subsystem only.
+**[Handoff test](../tests/sound.test.mjs)** — Run `npm run handoff` to see the event timeline. Generate a 64 KiB cartridge with `$A5` at offset `$8123`. The uploaded Z80 program writes one followed by eight zeroes to the bank register, reads `$8123` and stores the result at `$1FFE`. Write a ready flag last and halt. After reacquiring the bus, the 68000 should see `$A5` at `$A01FFE`. The [fixture](../scripts/fixture.mjs) also stores `$5A` at `$1FFC` and `$01` at `$1FFF`. The 68000 copies these three bytes to the corresponding offsets of `$FF0000`. The test restores sound RAM, CPU state, timing, bank and line state after the fourth bank write. A suspended instruction is reconstructed by feeding its completed inputs back into the decoder without repeating external writes. Restore this sound-only snapshot alongside the same 68000 and DMA timeline.
 
 Without a grant the main CPU reads `$FF` from the sound window and writes have no effect. Unimplemented sound and video ports on the Z80 side also read `$FF` and ignore writes. Banked work RAM is write-only in this model. These cases need hardware comparison as the device map expands.
 
