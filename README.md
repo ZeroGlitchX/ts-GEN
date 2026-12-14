@@ -2,7 +2,7 @@
 
 A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and offline browser gameplay. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
 
-**Milestone 4 · Playable in the browser.** The 68000 and Z80 now drive live video and stereo sound. Double Dragon, Sonic the Hedgehog and Altered Beast reached gameplay and reproduced the same frames and audio on a second run. See [what was tested](docs/PLAN.md#4-make-a-cartridge-playable).
+**Milestone 5 · Save states and offline play.** Keep nine states per game, make a quick save or use the cartridge’s built-in saves. The build also produces a portable single HTML file. See [verification results](docs/PLAN.md#5-protect-progress-and-package-the-emulator).
 
 ## Play a cartridge
 
@@ -13,13 +13,27 @@ npm ci
 npm run build
 ```
 
-Open [index.html](index.html) directly in your browser. Click **Load ROM**, click the standby screen or drop a local `.md`, `.bin` or `.smd` file onto the page. Everything runs locally. Rebuild after changing the source.
+Open [index.html](index.html) directly in your browser. For a standalone copy, open or copy `dist/ts-GEN.html`. It includes the emulator, artwork and font. Supply your own cartridges. Click **Load ROM**, click the standby screen or drop a local `.md`, `.bin` or `.smd` file onto the page. Everything runs locally. Rebuild after changing the source.
 
-**Game saves do not persist yet.** Supported games such as Sonic 3 and NBA Jam can use their cartridge memory during play. Reset starts a new session. Eject, replacing the cartridge or closing the page discards your progress. Some cartridges that access extra memory or special hardware stop with a diagnostic.
+The cartridge panel shows **PAL** or **NTSC** after loading. European games such as Thunder Force IV and The Hyperstone Heist use PAL automatically. Games that also support the US region default to NTSC. Detection uses the cartridge header, so renaming a file has no effect.
 
 To try the display without a game, run `npm run video` and load `dist/signal-point.bin`. This original test cartridge switches from 256 to 320 pixels wide and displays the following image.
 
 ![Signal Point, a lighthouse at sunset rendered by ts-GEN in 320 × 224 mode](docs/signal-point.png)
+
+## Save and load
+
+Use **State** in the companion panel. Pick a slot and choose **Save** or **Load** during play or while paused. A check mark identifies occupied slots. Saving to an occupied slot replaces that state.
+
+| Shortcut | Action |
+| --- | --- |
+| Shift + 1–9 | Save to that numbered slot |
+| 1–9 | Load that numbered slot |
+| F5 / F8 | Quick save / quick load |
+
+The quick state lasts until you eject the cartridge, switch games or reload the page. Numbered slots are saved in IndexedDB. In-game saves for supported SRAM and EEPROM cartridges such as Sonic 3 and NBA Jam use separate browser storage. Loading an older state keeps the current cartridge memory.
+
+Keep the same browser profile and page location. Storage belongs to the browser and stays outside the HTML file. Moving the file or clearing site data can make saves unavailable. A storage warning means the current save may only last in this tab. Renaming a ROM is fine. Identical raw and interleaved cartridges share saves. Snapshots require the same game, save format, region and audio sample rate.
 
 ## Run the diagnostics
 
@@ -44,7 +58,7 @@ These diagnostics generate their cartridges in memory. No game files are require
 
 **`npm run trace`** runs the first 16 KiB cartridge in both raw and interleaved form. Each should have the same SHA-256 digest and leave `$1234` at `$FF0000` and its mirror `$E00000`. The next instruction address should be `$000208` after **30 CPU clocks** (210 master ticks), excluding reset and waits. [See the instruction bytes and timing](docs/TECHNICAL.md#first-cpu-test).
 
-The [optional processor suites](docs/TECHNICAL.md#processor-vector-results) passed all 317,500 MC68000 cases and 1,604,000 Z80 cases at the pinned revisions. The next milestone is [saves, replays and single-file packaging](docs/PLAN.md#5-protect-progress-and-package-the-emulator).
+The [optional processor suites](docs/TECHNICAL.md#processor-vector-results) passed all 317,500 MC68000 cases and 1,604,000 Z80 cases at the pinned revisions. To check a restore with your own game, run `npm run compare-state -- "roms/example.md" 900`. The [comparison report](docs/TECHNICAL.md#persistence-and-repeatability) checks 120 frames after a mid-frame save.
 
 ## Controls
 
@@ -73,6 +87,8 @@ Press a button on each pad while the page has focus. Choose **Gamepad → Set up
 4. To change one assignment, select its slot and press a control. Already assigned inputs trade places. The test reports the two shoulders separately. You can assign either to a Genesis control here.
 5. Choose **Done**. The browser remembers the pad type, selection and controller mappings when storage is available. **Restore defaults** resets the current controller's assignments.
 
+**Forgotten Worlds** starts in three-button mode because the six-button protocol triggers Game Over after the opening scene. Reset selects three buttons again. Eject or load another cartridge to return to your saved layout. You can keep the same physical controller connected.
+
 Both layouts use A/B/C on B1/B0/B4 and Start on B9. Six-button mode adds X/Y/Z on B3/B2/B5 and Mode on B8. The USB Gamepad uses B12–B15 for Up/Down/Left/Right when available. Raw devices without D-pad buttons use axes. Shoulders B6 and B7 are available for custom assignments. Saved mappings take priority. Use **Restore defaults** to apply the preset. Raw pad layouts vary. If a pad is missing, try the local file, localhost or HTTPS and press a button again. See [browser gamepad detection](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API).
 
 ## Start here
@@ -86,13 +102,17 @@ Both layouts use A/B/C on B1/B0/B4 and Start on B9. Six-button mode adds X/Y/Z o
 
 ## Supported hardware
 
-The current profile is an NTSC Genesis with direct cartridge startup, a three- or six-button pad and linear ROMs up to 4 MiB. The Mode 5 renderer supports 256 × 224 and 320 × 224. It also displays 448-line interlace mode 2, used in Sonic 2’s split-screen demo, within the same screen area. Audio combines six FM channels, DAC samples and PSG tones and noise. The [sound model](docs/TECHNICAL.md#sound) approximates chip behavior and the [video model](docs/TECHNICAL.md#video) renders one scanline at a time.
+The emulator supports export NTSC and PAL [timing profiles](docs/TECHNICAL.md#region-selection), direct cartridge startup, a three- or six-button pad and linear ROMs up to 4 MiB. The Mode 5 renderer supports 256 × 224 and 320 × 224, plus 240 visible lines on PAL. It also displays 448-line interlace mode 2, used in Sonic 2’s split-screen demo, within the same screen area. Audio combines six FM channels, DAC samples and PSG tones and noise. The [sound model](docs/TECHNICAL.md#sound) approximates chip behavior and the [video model](docs/TECHNICAL.md#video) renders one scanline at a time.
 
-[Parallel RAM and standalone lock-on support](docs/TECHNICAL.md#parallel-ram-and-lock-on) cover cartridges with supported SRAM headers and Sonic & Knuckles with its top slot empty. The [Acclaim boards](docs/TECHNICAL.md#acclaim-cartridges) provide serial memory for both NBA Jam games. PAL, persistent saves, pairing two cartridges and additional boards remain open. Sega CD, 32X and Master System compatibility are outside the initial scope.
+[Super Street Fighter II](docs/TECHNICAL.md#super-street-fighter-ii) uses bank switching. Load the complete 5 MiB image through the same file picker or drop it onto the console. The emulator selects the board automatically from the cartridge header.
+
+[Virtua Racing](docs/TECHNICAL.md#sega-virtua-processor) runs with its cartridge processor enabled automatically. Load the original 2 MiB Genesis image. No extra firmware is required. In the default controls, hold **B** (keyboard **X**) to accelerate.
+
+[Parallel RAM and standalone lock-on support](docs/TECHNICAL.md#parallel-ram-and-lock-on) cover cartridges with supported SRAM headers and Sonic & Knuckles with its top slot empty. The [Acclaim boards](docs/TECHNICAL.md#acclaim-cartridges) provide serial memory for both NBA Jam games. Pairing two cartridges and additional boards remain open. Sega CD, 32X and Master System compatibility are outside the initial scope.
 
 ## The console
 
-The graphite case, red power lamp and companion panel carry forward the ts-NES, ts-GBC and ts-SMS designs. The Genesis adds a gold **16-BIT** badge, round rocker and curved A/B/C row. The [original standby artwork](assets/standby.png) is 320 × 224 pixels and scales to 640 × 448 on large screens. Six-button mode extends the deck below the display with a smaller row of buttons above A/B/C. The eventual download should be one self-contained HTML file that works offline.
+The graphite case, red power lamp and companion panel carry forward the ts-NES, ts-GBC and ts-SMS designs. The Genesis adds a gold **16-BIT** badge, round rocker and curved A/B/C row. The [original standby artwork](assets/standby.png) is 320 × 224 pixels and scales to 640 × 448 on large screens. Six-button mode extends the deck below the display with a smaller row of buttons above A/B/C. The offline build embeds the same controls and artwork.
 
 ## Local cartridges
 

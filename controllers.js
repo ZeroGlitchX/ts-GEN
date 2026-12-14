@@ -1,4 +1,4 @@
-import { ButtonTest, testOrder, bind, bindings, controls, mappedInputs, padName, profileId, readInputs } from "./src/gamepads.ts";
+import { ButtonTest, testOrder, bind, bindings, controls, mappedInputs, padLayout, padName, profileId, readInputs } from "./src/gamepads.ts";
 
 const find = selector => document.querySelector(selector);
 const dialog = find("#pad-dialog");
@@ -38,10 +38,28 @@ export function setupControllers({ preference, remember, setHeld, suspend, resum
         capture = undefined;
         changeType();
     }
-    layout(preference("buttons", "6"));
+    let preferred = preference("buttons", "6");
+    let temporary = false;
+    function chooseLayout(value) {
+        layout(value);
+        if (!temporary) {
+            preferred = type.value;
+            remember("buttons", preferred);
+        }
+    }
+    function forCartridge(product) {
+        return padLayout(product, preferred);
+    }
+    function applyLayout(pad = forCartridge()) {
+        temporary = pad.temporary;
+        find("#pad-compat").hidden = !temporary;
+        if (temporary) type.setAttribute("aria-describedby", "pad-compat");
+        else type.removeAttribute("aria-describedby");
+        layout(pad.buttons);
+    }
+    applyLayout();
     type.onchange = () => {
-        layout(type.value);
-        remember("buttons", type.value);
+        chooseLayout(type.value);
         update();
     };
 
@@ -141,8 +159,7 @@ export function setupControllers({ preference, remember, setHeld, suspend, resum
         const id = profileId(active);
         profiles.set(id, draft.map);
         remember("bindings_" + id, JSON.stringify(draft.map));
-        layout(draft.six ? "6" : "3");
-        remember("buttons", type.value);
+        chooseLayout(draft.six ? "6" : "3");
         showTest();
         update();
     };
@@ -264,4 +281,5 @@ export function setupControllers({ preference, remember, setHeld, suspend, resum
         window.addEventListener(event, update);
     }
     update();
+    return { forCartridge, applyLayout };
 }

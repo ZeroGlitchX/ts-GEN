@@ -1,5 +1,8 @@
+/** Emulates video ports, scanline timing, interrupts, the write FIFO and DMA transfers. */
+import type { State } from "./state.js";
+import { NTSC, type Timing } from "./region.js";
 import { Mode5 } from "./mode5.js";
-import { counter, FRAME_LINES, HEIGHT, hBlank, LINE_TICKS, slotAfter, type Width } from "./videoTiming.js";
+import { counter, HEIGHT, hBlank, LINE_TICKS, slotAfter, type Width } from "./videoTiming.js";
 
 export function videoPort(address: number): boolean {
     return (address & 0xe700e0) === 0xc00000 && (address & 31) < 16;
@@ -23,7 +26,8 @@ export interface VideoEvent {
 interface Hooks {
     irq?(level: number): void;
     zIRQ?(on: boolean): void;
-    memory?(address: number): number;
+    memory?(address: number, tick: number): number;
+    delayDMA?(address: number): boolean;
     available?(tick: number): number;
     reserve?(tick: number, ticks: number): void;
     trace?(event: VideoEvent): void;
@@ -40,12 +44,13 @@ interface DMA {
     start: number;
     slots: number;
     seed?: number;
+    delayed: boolean;
+    buffered?: number;
 }
 
 const wordSlots = (code: number) => code === 1 || code === 0 ? 2 : 1;
-const lineAt = (tick: number) => Math.floor(tick / LINE_TICKS) % FRAME_LINES;
 
-/** NTSC, 224-line, non-interlaced Mode 5. All public times are master ticks. */
+/** Mode 5 video. All public times are master ticks. */
 export class Vdp {
     readonly vram = new Uint8Array(65536);
     readonly cram = new Uint16Array(64);
@@ -54,7 +59,8 @@ export class Vdp {
     private readonly renderer = new Mode5(this.vram, this.cram, this.vsram, this.registers);
     private readonly fifo: Write[] = [];
     private dma?: DMA;
-    private latch?: number;
+    private commandPending = false;
+    private addressHigh = 0;
     private code = 0;
     private address = 0;
     private readSlots = 0;
@@ -68,18 +74,22 @@ export class Vdp {
     private level = 0;
     private lineWide = false;
     private width: Width = 256;
+    private visible = HEIGHT;
     private interlace = 0;
     private field = 0;
     private pixels = new Uint8Array(0);
     frame?: VideoFrame;
 
-    constructor(private readonly hooks: Hooks = {}) {}
+    constructor(private readonly hooks: Hooks = {}, private readonly timing: Timing = NTSC) {}
+
+    private lineAt(tick: number) { return Math.floor(tick / LINE_TICKS) % this.timing.lines; }
+    private beam() { return counter(this.time, this.wide, this.interlace, this.timing, this.visible); }
 
     get tick() { return this.time; }
-    get line() { return lineAt(this.time); }
+    get line() { return this.lineAt(this.time); }
     get wide() { return !!(this.registers[12] & 1); }
     get enabled() { return (this.registers[1] & 0x44) === 0x44; }
-    private get height() { return this.interlace === 6 ? HEIGHT * 2 : HEIGHT; }
+    private get height() { return this.interlace === 6 ? this.visible * 2 : this.visible; }
     get busy() { return this.dma !== undefined; }
     get remaining() { return this.dma?.remaining ?? 0; }
     get fifoDepth() { return this.fifo.length; }
@@ -108,17 +118,17 @@ export class Vdp {
 
     private lineStart(): void {
         const y = this.line;
-        if (y === HEIGHT) {
+        if (y === this.visible) {
             this.frame = { number: (this.frame?.number ?? 0) + 1, tick: this.time,
                 width: this.width, height: this.height, pixels: this.pixels };
             this.log("frame", this.width);
         }
-        if (y === HEIGHT + 1) {
+        if (y === this.visible + 1) {
             this.hooks.zIRQ?.(false);
             this.log("z80", 0);
         }
         // The last blank line already reloaded R10. Line zero counts too.
-        if (y > HEIGHT) this.hCounter = this.registers[10];
+        if (y > this.visible) this.hCounter = this.registers[10];
         else if (this.hCounter-- === 0) {
             this.hCounter = this.registers[10];
             this.horizontal = true;
@@ -129,6 +139,7 @@ export class Vdp {
     private draw(): void {
         if (!this.line) {
             this.width = this.wide ? 320 : 256;
+            this.visible = this.timing.standard === "PAL" && (this.registers[1] & 8) ? 240 : HEIGHT;
             const mode = this.registers[12] & 6;
             this.field = (mode & 2) && mode === this.interlace ? this.field ^ 1 : 0;
             this.interlace = mode;
@@ -146,11 +157,11 @@ export class Vdp {
 
     // A service slot is byte-wide for VRAM and word-wide for the other memories.
     private nextSlot(from: number, colorDMA = false): number {
-        const blank = !this.enabled || lineAt(from) >= HEIGHT;
+        const blank = !this.enabled || this.lineAt(from) >= this.visible;
         const slot = slotAfter(from, this.wide, blank, colorDMA);
         if (slot !== Infinity) return slot;
         const boundary = from - from % LINE_TICKS + LINE_TICKS;
-        return slotAfter(boundary, this.wide, lineAt(boundary) >= HEIGHT, colorDMA);
+        return slotAfter(boundary, this.wide, this.lineAt(boundary) >= this.visible, colorDMA);
     }
 
     private get filling() { return this.dma?.kind === "fill" && this.dma.seed === undefined; }
@@ -173,13 +184,13 @@ export class Vdp {
             const vint = start + (this.lineWide ? 788 : 770);
             const slot = this.serviceTime();
             let next = Math.min(tick, boundary, slot);
-            if (this.line < HEIGHT && draw > this.time) next = Math.min(next, draw);
-            if (this.line === HEIGHT && vint > this.time) next = Math.min(next, vint);
+            if (this.line < this.visible && draw > this.time) next = Math.min(next, draw);
+            if (this.line === this.visible && vint > this.time) next = Math.min(next, vint);
             this.time = next;
             if (next === slot) this.service();
             if (next === boundary) this.lineStart();
-            if (next === draw && this.line < HEIGHT) this.draw();
-            if (next === vint && this.line === HEIGHT) {
+            if (next === draw && this.line < this.visible) this.draw();
+            if (next === vint && this.line === this.visible) {
                 this.vertical = true;
                 this.updateIRQ();
                 this.hooks.zIRQ?.(true);
@@ -198,9 +209,10 @@ export class Vdp {
     stall(ticks: number): void { this.log("stall", ticks); }
 
     private status(): number {
-        return 0x3400 | (this.fifo.length === 0 ? 512 : this.fifo.length === 4 ? 256 : 0) |
+        return 0x3400 | (this.timing.standard === "PAL" ? 1 : 0) |
+            (this.fifo.length === 0 ? 512 : this.fifo.length === 4 ? 256 : 0) |
             (this.vertical ? 128 : 0) | (this.field << 4) | this.flags |
-            (!this.enabled || this.line >= HEIGHT ? 8 : 0) |
+            (!this.enabled || this.line >= this.visible ? 8 : 0) |
             (hBlank(this.time % LINE_TICKS, this.wide) ? 4 : 0) | (this.busy ? 2 : 0);
     }
 
@@ -208,7 +220,7 @@ export class Vdp {
         switch (port & 0x1c) {
             case 0: return this.buffer;
             case 4: return this.status();
-            case 8: case 12: return this.hvLatch ?? counter(this.time, this.wide, this.interlace);
+            case 8: case 12: return this.hvLatch ?? this.beam();
             default: return 0xffff;
         }
     }
@@ -217,7 +229,7 @@ export class Vdp {
         const result = this.peek(port);
         switch (port & 0x1c) {
             case 0:
-                this.latch = undefined;
+                this.commandPending = false;
                 if (this.readSlots) throw new Error("VDP read buffer pending");
                 if (this.readMode()) {
                     this.increment();
@@ -225,7 +237,7 @@ export class Vdp {
                 }
                 break;
             case 4:
-                this.latch = undefined;
+                this.commandPending = false;
                 this.flags = 0;
                 break;
         }
@@ -237,7 +249,7 @@ export class Vdp {
         switch (port & 0x1c) {
             case 0: {
                 if (this.fifo.length === 4) throw new Error("VDP FIFO full");
-                this.latch = undefined;
+                this.commandPending = false;
                 this.readSlots = 0;
                 this.fifo.push({ address: this.address, code: this.code, value, slots: wordSlots(this.code) });
                 this.increment();
@@ -256,27 +268,31 @@ export class Vdp {
     private readMode(): boolean { return this.code === 0 || this.code === 4 || this.code === 8; }
 
     private control(value: number): void {
-        if (this.latch === undefined) {
+        if (!this.commandPending) {
             this.readSlots = 0;
+            // The first word takes effect immediately. A data access can end
+            // the command here, reusing A15:A14 and CD4:CD2 from the last pair.
+            this.address = this.addressHigh | (value & 0x3fff);
+            this.code = (this.code & 0x1c) | (value >>> 14);
             if ((value & 0xc000) !== 0x8000) {
-                this.latch = value;
+                this.commandPending = true;
                 return;
             }
             const index = (value >>> 8) & 31;
-            this.code = 0;
             if (index >= 24 || (index > 10 && !(this.registers[1] & 4))) return;
             const old = this.registers[index];
             this.registers[index] = value;
-            if (index === 0 && ((old ^ value) & 2)) this.hvLatch = value & 2 ? counter(this.time, this.wide, this.interlace) : undefined;
-            if (index === 10 && (!this.time || this.line >= HEIGHT)) this.hCounter = value & 255;
+            if (index === 0 && ((old ^ value) & 2)) this.hvLatch = value & 2 ? this.beam() : undefined;
+            if (index === 10 && (!this.time || this.line >= this.visible)) this.hCounter = value & 255;
             if (index <= 1) this.updateIRQ();
             return;
         }
-        this.address = (this.latch & 0x3fff) | ((value & 3) << 14);
-        const command = (this.latch >>> 14) | ((value >>> 2) & 0x3c);
-        this.latch = undefined;
-        this.code = command & 31;
-        if ((command & 32) && (this.registers[1] & 16)) this.beginDMA();
+        this.commandPending = false;
+        // Auto-increment can cross a 16 KiB boundary without changing the latch.
+        this.addressHigh = (value & 3) << 14;
+        this.address = this.addressHigh | (this.address & 0x3fff);
+        this.code = (this.code & 3) | ((value >>> 2) & 0x1c);
+        if ((value & 0x80) && (this.registers[1] & 16)) this.beginDMA();
         else if (this.readMode()) this.readSlots = wordSlots(this.code);
     }
 
@@ -324,7 +340,7 @@ export class Vdp {
             this.hooks.reserve?.(start, end - start);
         }
         this.dma = { kind, code: this.code, address: this.address, source, remaining,
-            increment: r[15], start, slots };
+            increment: r[15], start, slots, delayed: kind === "memory" && !!this.hooks.delayDMA?.(source << 1) };
         if (kind !== "fill") this.log(kind, remaining);
     }
 
@@ -332,8 +348,12 @@ export class Vdp {
         if (--dma.slots) return;
         const { kind, address, code, source } = dma;
         if (kind === "memory") {
-            const data = this.hooks.memory?.(source << 1) ?? 0xffff;
-            this.store(code, address, data);
+            const data = this.hooks.memory?.(source << 1, this.time) ?? 0xffff;
+            // SVP cartridge data arrives one transfer late. Leave the first destination untouched.
+            if (dma.delayed) {
+                if (dma.buffered !== undefined) this.store(code, address, dma.buffered);
+                dma.buffered = data;
+            } else this.store(code, address, data);
             dma.slots = wordSlots(code);
         } else if (kind === "fill") {
             this.vram[address ^ 1] = dma.seed!;
@@ -354,6 +374,68 @@ export class Vdp {
         if (!dma.remaining) {
             this.dma = undefined;
             this.log("complete", this.address);
+        }
+    }
+
+    syncState(s: State): void {
+        s.block(this.vram);
+        s.block(this.cram);
+        s.block(this.vsram);
+        s.block(this.registers);
+        this.renderer.syncState(s);
+        this.commandPending = s.flag(this.commandPending);
+        this.addressHigh = s.number(this.addressHigh);
+        this.code = s.number(this.code);
+        this.address = s.number(this.address);
+        this.readSlots = s.number(this.readSlots);
+        this.buffer = s.number(this.buffer);
+        this.hvLatch = s.optional(this.hvLatch);
+        this.time = s.int(this.time);
+        this.flags = s.number(this.flags);
+        this.hCounter = s.number(this.hCounter);
+        this.horizontal = s.flag(this.horizontal);
+        this.vertical = s.flag(this.vertical);
+        this.level = s.number(this.level);
+        this.lineWide = s.flag(this.lineWide);
+        this.field = s.int(this.field, 1);
+        this.width = s.choice(this.width, [256, 320]);
+        this.visible = s.choice(this.visible, [224, 240]);
+        this.interlace = s.choice(this.interlace, [0, 2, 4, 6]);
+        const count = s.int(this.fifo.length, 4);
+        for (let i = 0; i < count; i++) {
+            const entry = this.fifo[i];
+            const word = { address: s.int(entry?.address ?? 0), code: s.int(entry?.code ?? 0),
+                value: s.int(entry?.value ?? 0), slots: s.int(entry?.slots ?? 0, 2) };
+            if (s.loading) this.fifo.push(word);
+        }
+        if (s.flag(!!this.dma)) {
+            const d = this.dma;
+            const transfer: DMA = {
+                kind: s.choice(d?.kind ?? "memory", ["memory", "copy", "fill"]),
+                code: s.int(d?.code ?? 0), address: s.int(d?.address ?? 0), source: s.int(d?.source ?? 0),
+                remaining: s.int(d?.remaining ?? 0, 65536), increment: s.int(d?.increment ?? 0),
+                start: s.int(d?.start ?? 0), slots: s.int(d?.slots ?? 0, 2), seed: s.optional(d?.seed),
+                delayed: s.flag(!!d?.delayed), buffered: s.optional(d?.buffered)
+            };
+            if (!transfer.remaining || !transfer.slots) throw new Error("Invalid DMA progress");
+            if (s.loading) this.dma = transfer;
+        }
+        // A partially rendered frame may coexist with the last completed frame during active video.
+        if (s.flag(!!this.pixels.length)) {
+            if (s.loading) this.pixels = new Uint8Array(this.width * this.height * 4);
+            s.block(this.pixels);
+        }
+        if (s.flag(!!this.frame)) {
+            const frame = this.frame;
+            const number = s.int(frame?.number ?? 0);
+            const tick = s.int(frame?.tick ?? 0);
+            const width = s.choice(frame?.width ?? 256, [256, 320]);
+            const height = s.choice(frame?.height ?? 224, [224, 240, 448, 480]);
+            const shared = s.flag(frame?.pixels === this.pixels);
+            const pixels = shared ? this.pixels : frame?.pixels ?? new Uint8Array(width * height * 4);
+            if (pixels.length !== width * height * 4) throw new Error("Invalid saved frame size");
+            if (!shared) s.block(pixels);
+            if (s.loading) this.frame = { number, tick, width, height, pixels };
         }
     }
 }

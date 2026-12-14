@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Implementation plan](PLAN.md) · [First CPU test](#first-cpu-test)
 
-**Status** — Milestone 4 runs the same Genesis core in Node and the browser. It supports live video, audio and three- or six-button input. Persistent saves and the single-file release are planned.
+**Status** — Milestone 5 runs the same Genesis core in Node and the browser. The page supports live video, audio, both pad types, cartridge memory and save states. The single-file build runs offline.
 
 ## What exists today
 
@@ -11,18 +11,22 @@
 | Implemented module | Scope and limits |
 | --- | --- |
 | [cartridge.ts](../src/cartridge.ts) | Owns the normalized payload, header, reset checks, warnings and SHA-256 identity. Parses the `RA` memory descriptor. |
-| [boards.ts](../src/boards.ts) | Selects the cartridge decoder, validates parallel RAM wiring and handles an empty lock-on slot. |
+| [boards.ts](../src/boards.ts) | Selects the cartridge decoder, maps Super Street Fighter II ROM banks, validates parallel RAM wiring and handles an empty lock-on slot. |
+| [svp.ts](../src/svp.ts), [ssp1601.ts](../src/ssp1601.ts) | Virtua Racing cartridge, shared DRAM, programmable memory ports and an interpreter for its DSP program. |
 | [eeprom.ts](../src/eeprom.ts) | Acclaim 16M and 32M serial boards, page writes and sequential reads. Each cartridge load creates fresh memory. |
 | [bus.ts](../src/bus.ts) | Big-endian byte and word access, paired reads, 24-bit addresses, linear ROM and mirrored work RAM. Misaligned words and unmapped devices stop with diagnostics. CPU stores to linear ROM leave its bytes intact. |
 | [m68k.ts](../src/m68k.ts), [m68kTiming.ts](../src/m68kTiming.ts) | Original 68000 instruction families, addressing, flags, prefetch, user and supervisor stacks, exceptions and autovectored interrupts. |
 | [z80.ts](../src/z80.ts), [z80Flags.ts](../src/z80Flags.ts) | Resumable Z80 machine cycles, instruction stepping and flags adapted from ts-SMS. |
 | [arbiter.ts](../src/arbiter.ts) | Main-bus ownership, CPU phase, refresh, DMA reservations and per-transfer timing. |
 | [soundBus.ts](../src/soundBus.ts) | Sound RAM, reset, arbitration, serial bank, cartridge reads, work RAM writes and sound subsystem snapshots. |
-| [io.ts](../src/io.ts) | Overseas NTSC version register, data latches, pin direction and two independent three- or six-button ports. |
+| [region.ts](../src/region.ts) | Selects an export NTSC or PAL clock and line count for each cartridge. |
+| [io.ts](../src/io.ts) | Overseas NTSC or PAL version register, data latches, pin direction and two independent three- or six-button ports. |
 | [vdp.ts](../src/vdp.ts), [videoTiming.ts](../src/videoTiming.ts) | Video ports, FIFO, read-ahead, DMA, beam counters, interrupts and CPU waits. |
 | [mode5.ts](../src/mode5.ts) | Scanline composition of planes, window and sprites in H32 and H40. |
 | [ym2612.ts](../src/ym2612.ts), [psg.ts](../src/psg.ts), [mixer.ts](../src/mixer.ts) | Timed FM, DAC, PSG, timer flags and stereo output. |
 | [gamepads.ts](../src/gamepads.ts), [controllers.js](../controllers.js) | Browser pad selection, raw and standard inputs, per-device assignments and live testing. |
+| [state.ts](../src/state.ts) | Bounded binary IO for versioned and checksummed machine snapshots and cartridge memory. |
+| [progress.js](../progress.js), [storage.js](../storage.js) | Save controls, keyboard shortcuts, IndexedDB slots, battery storage and tab-only recovery. |
 | [genesis.ts](../src/genesis.ts) | Candidate machine replacement, instruction stepping, master tick budgets and native frames. |
 
 After `npm run build`, a Node caller can use the core directly.
@@ -92,7 +96,7 @@ The [Z80 runner](../tests/z80-vectors.mjs) checks registers, flags, RAM, T-state
 
 ## Machine design
 
-Use an early US Genesis Model 1 profile with an original 68000, Z80, Mode 5 VDP, discrete YM2612 and Sega’s SN76489-family PSG. Choose NTSC, export I/O, direct cartridge reset without TMSS and a three-button pad on port 1. Leave port 2 disconnected until configured. This combination exercises the base console without requiring a firmware dump.
+Use an early US Genesis Model 1 profile with an original 68000, Z80, Mode 5 VDP, discrete YM2612 and Sega’s SN76489-family PSG. Use export I/O with NTSC or PAL timing, direct cartridge reset without TMSS and a three- or six-button pad on port 1. Leave port 2 disconnected until configured. This combination exercises the base console without requiring a firmware dump.
 
 ```text
 Browser host ── input, canvas, audio queue, storage
@@ -118,7 +122,7 @@ Browser host ── input, canvas, audio queue, storage
 | `src/io.ts` | Version register, pin directions and controller protocols | Read one held button in each TH phase |
 | `src/state.ts`, `src/replay.ts` | Versioned snapshots, cartridge identity and input timestamps | Restore mid-frame and repeat the next 120 frames |
 
-The current core takes cartridge bytes and pad state with an NTSC hardware profile. It returns native pixels, audio and optional trace events. Keep file access, DOM APIs, wall time and storage in the host. Provide a side-effect-free debugger peek so inspecting the VDP cannot consume a read or clear a flag.
+The current core takes cartridge bytes and pad state with an independent [timing profile](#region-selection) per machine. It returns native pixels, audio and optional trace events. Keep file access, DOM APIs, wall time and storage in the host. Provide a side-effect-free debugger peek so inspecting the VDP cannot consume a read or clear a flag.
 
 **What carries over from ts-SMS** — The Z80 core, flags and processor tests use a Genesis bus adapter. Mode 5 video, PSG timing and FM sound are implemented here. Builds need no sibling checkout.
 
@@ -128,7 +132,7 @@ The raw byte stream is big-endian. A file named `.smd` may already be linear. Fi
 
 1. Keep the input immutable. Evaluate a linear candidate first. Inspect the vectors and `SEGA` at `$100`, check the entry point and compare header ranges to the actual file length. Only explicit `allowHeaderless: true` accepts a linear test program without a Sega signature. The initial stack pointer must be even and may be zero. The low 24 bits of the reset PC must point to a complete aligned word after the reset vectors.
 2. For a possible Super Magic Drive dump, require a 512-byte prefix followed by whole 16 KiB blocks. In each block place the first 8 KiB at odd byte offsets and the second 8 KiB at even offsets. Recheck the reconstructed header and vectors. See [the block permutation in Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/loadrom.c#L217-L233).
-3. Reject ambiguous transformations, incomplete blocks, unsupported add-ons and oversized boards with a reason. Reject a declared range longer than the supplied image. Surface a smaller declared range or a checksum mismatch as a warning. A header is metadata and cannot dictate an allocation size.
+3. Reject ambiguous transformations, incomplete blocks, unsupported add-ons and oversized boards with a reason. Reject a declared range longer than the supplied image. Warn about checksum mismatches and unexplained bytes beyond the declared range. [Super Street Fighter II](#super-street-fighter-ii) declares its initial address window. A header is metadata and cannot dictate an allocation size.
 4. Hash the normalized bytes with SHA-256 before parsing save data. Keep the filename and original layout as display metadata. Only swap machines after all validation and pending save work have succeeded.
 
 Use the [cartridge ID table](https://www.plutiedev.com/rom-header) with the Sega Complement, pp. 1–5. Read domestic and export titles at `$120` and `$150`, product at `$180`, checksum at `$18E`, ROM range at `$1A0`, extra memory at `$1B0` and region at `$1F0`. Compute the low 16 bits of the sum of big-endian words from `$200` to the actual end of an even-sized image. Treat country codes as hints and keep the selected hardware profile explicit.
@@ -137,19 +141,28 @@ Use the [cartridge ID table](https://www.plutiedev.com/rom-header) with the Sega
 
 **[Loader tests](../tests/cartridge.test.mjs)** — Generate a two-block image with distinct boundary bytes. Encode it as raw `.md`, raw `.bin`, raw `.smd` and interleaved `.smd`. Expect byte-identical payloads and hashes. Include a broken second block, a false header, an out-of-range entry point and an invalid replacement during play. Never write back to the selected file.
 
+### Region selection
+
+The [browser and Node core](../src/genesis.ts) select a [timing profile](../src/region.ts) from the normalized country field before CPU reset. The browser displays the active standard next to the cartridge format. A cartridge with European support and no US support selects PAL. Legacy `E`, `EUR` and `Europe` identify Europe. For [numeric country masks](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/loadrom.c#L1078-L1124), bit 3 indicates Europe and bit 2 indicates the US. A literal `E` takes precedence over hexadecimal parsing. US-compatible and unrecognized fields default to export NTSC. Domestic Japanese hardware remains outside these profiles.
+
+The core accepts `new Genesis(bytes, { region: "pal" })` or `"ntsc"` to override detection. Calling `loadROM(bytes)` redetects the standard. Pass the override again for a forced replacement. An invalid cartridge leaves the running profile intact. [Tests](../tests/region.test.mjs) cover raw and interleaved images, register reads, interrupt cadence, video height and sample counts.
+
 ## Main bus and startup
 
 Use the low 24 bits of a 68000 bus address. Keep full-width CPU registers internally. The external bus transfers 16 bits at a time. An even byte uses the upper lane, an odd byte the lower lane. A longword needs two transfers in the order specified for the instruction. An odd word or longword must cause an address error before the device is modified.
 
 | 68000 address | Current behavior |
 | --- | --- |
-| `$000000–$3FFFFF` | Up to 4 MiB of linear ROM. 68000 data reads mirror power-of-two ROMs in the cartridge range. Active cartridge overlays take priority over ROM reads. |
+| `$000000–$3FFFFF` | 4 MiB cartridge window for linear and banked ROM. 68000 data reads mirror power-of-two ROMs in the cartridge range. Active cartridge overlays take priority over ROM reads. |
+| `$300000–$31FFFF` | [SVP](#sega-virtua-processor) shared DRAM. Two read windows at `$390000` and `$3A0000` reorder cells. |
 | `$A00000–$A0FFFF` | Z80 address window, gated by bus ownership and reset. Decode individual devices on the sound bus. |
-| `$A10001` | Version. Bit 7 selects overseas, bit 6 PAL, low nibble hardware version. Start with overseas NTSC, revision zero. |
+| `$A10001` | Version. Bit 7 selects overseas, bit 6 PAL, low nibble hardware version. Export NTSC reads `$A0` and PAL reads `$E0` at revision zero. |
 | `$A10003 / $A10005` | Data ports 1 and 2. Direction registers at `$A10009 / $A1000B`. |
 | `$A1000F–$A1001F` | Idle serial ports with transmit and control latches. No serial peer. |
 | `$A11100 / $A11200` | Z80 bus request and reset. Word bit 8 corresponds to bit 0 of the even-addressed byte. |
-| `$A130F1` | Cartridge control on [supported boards](#parallel-ram-and-lock-on). A word store to `$A130F0` drives the same low byte. |
+| `$A130F1` | [RAM and lock-on control](#parallel-ram-and-lock-on). A word store to `$A130F0` drives the same low byte. |
+| `$A130F3–$A130FF` | Odd addresses select [Super Street Fighter II banks](#super-street-fighter-ii). |
+| `$A15000–$A15009` | [SVP](#sega-virtua-processor) communication and control ports on the SVP board only. |
 | `$C00000 / $C00004 / $C00008` | VDP data, control or status, and H/V counter. Decode mirrors and byte behavior per port. |
 | `$C00011` | PSG byte write |
 | `$E00000–$FFFFFF` | 64 KiB work RAM, indexed by the low 16 address bits. See [RAM mapping](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/genesis.c#L101-L113). |
@@ -160,11 +173,32 @@ This map lists the first supported devices. Keep open bus, ignored writes and st
 
 Cold power-on selects a board and loads the initial supervisor stack pointer and program counter from cartridge offsets `$0` and `$4`. Separate power-on from the console Reset button and the privileged 68000 RESET instruction. Reserve a later TMSS profile for firmware mapping, version detection and VDP unlock tests. The first profile needs no boot ROM.
 
+### Sega Virtua Processor
+
+The [`SV` marker at `$1C8`](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L469-L476) selects the 2 MiB Virtua Racing board after file normalization. The USA game writes a job word to `$30FE08` at PC `$0221C8`. The processor on the board consumes jobs from shared DRAM and generates graphics that the Genesis copies into video memory.
+
+- The [SSP1601 interpreter](../src/ssp1601.ts) starts at word `$0400`, after the [internal boot sequence](https://github.com/mamedev/mame/issues/7910). Its lower 1,024 program words are writable. It models two data RAM banks, a six-entry stack, pointer addressing, a signed multiplier, a 32-bit accumulator and the zero and negative conditions used in this game. See the [MAME instruction reference](https://github.com/mamedev/mame/blob/master/src/devices/cpu/ssp1601/ssp1601.cpp).
+- The [memory controller](../src/svp.ts) keeps separate read and write cursors per port. The DSP can stream ROM, upload instructions and update shared DRAM, including cell strides and transparent pixel writes. See [MAME’s SVP memory ports](https://github.com/mamedev/mame/blob/master/src/devices/bus/megadrive/svp.cpp#L89-L225) and [cartridge address decoding](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/svp/svp.c#L16-L78).
+- A host write to `$A15000` or `$A15002` sets status bit 1. A DSP status read acknowledges it. A DSP reply sets status bit 0, which a [host status read](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/mem68k.c#L602-L615) at `$A15004` clears. Debugger peeks leave both bits alone. The board accepts the two [control writes](https://www.neperos.com/article/picov96e5792f069) at `$A15006` and `$A15008`. Their timing effects remain unmodeled.
+- The DSP advances on the master clock at an estimated [800 execution cycles per line](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/system.c#L53), including during video DMA. For [SVP-sourced transfers](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L888-L896) each word arrives one transfer late. The emulator leaves the first destination untouched to approximate the unknown bus value and discards the final buffered word. The VDP counts all requested words. Work RAM transfers keep their usual timing.
+
+The [SVP tests](../tests/svp.test.mjs) use generated 68000 and DSP programs. They cover the job exchange, message acknowledgements, instruction uploads, arithmetic, graphics data and reset. This implementation targets Virtua Racing. Internal firmware, exact instruction timing, other condition codes and full diagnostic mode remain open.
+
+For the separate 2,400-frame USA replay, start from power-on with a six-button pad. Using zero-based frame numbers, press Start for 10 frames every 80 frames from frame 400 through 1129. Hold B from frame 1500 and Right on frames 1920–1949. This schedule selects the Beginner course, leaves the pits and steers into the first turn.
+
+### Super Street Fighter II
+
+After raw or SMD decoding, the loader requires a 5 MiB image and recognizes product `T-12056` or the [domestic title](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L569-L575). The header can end at `$3FFFFF` because only 4 MiB are visible at once. The reset PC must be reachable in that window. The hash and checksum cover the normalized image including the extra MiB.
+
+The board starts with pages 0–7 of its ten 512 KiB pages visible in order. [Slot 0 stays fixed](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L1298-L1329), so a write to `$A130F1` leaves the vectors in place. For slots 1–7 the register address is `$A130F1 + 2 × slot`. Byte stores and the low byte of aligned word stores select a page using the low four bits. Pages 10–15 [read as `$FF`](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L321-L350). Reset restores the initial mapping.
+
+In the USA image, startup writes 8 to `$A130FD` and 9 to `$A130FF` to read the last MiB, then restores the original mapping. During a fight the game switches slot 7 between pages 7 and 8. The [generated tests](../tests/ssf2.test.mjs) check both layouts, rejected replacements, reset and a shared mapping for 68000 instruction fetches, Z80 bank reads and VDP DMA.
+
 ### Parallel RAM and lock-on
 
-The [board decoder](../src/boards.ts) checks known serial boards first. It accepts parallel RAM descriptors in the upper 2 MiB of the cartridge window with an address span of at most 64 KiB. The start and end must match the [declared byte lanes](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/sram.c#L45-L62). Both lanes, even bytes only and odd bytes only are supported. An unconnected lane reads as `$FF`. The 68000, Z80 bank window and video DMA share this mapping.
+The [board decoder](../src/boards.ts) checks known banked and serial boards before parallel RAM. It accepts parallel RAM descriptors in the upper 2 MiB of the cartridge window with an address span of at most 64 KiB. The start and end must match the [declared byte lanes](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/sram.c#L45-L62). Both lanes, even bytes only and odd bytes only are supported. An unconnected lane reads as `$FF`. The 68000, Z80 bank window and video DMA share this mapping.
 
-Sonic 3 writes `$01` to `$A130F1` at `$00B63C`. Its header declares 512 bytes on odd addresses from `$200001` through `$2003FF`. RAM starts selected when it lies beyond ROM. Where RAM overlaps ROM, as in Phantasy Star IV, ROM is initially visible. In the [control register](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L1221-L1261), bit 0 selects RAM and bit 1 protects it from writes. Deselecting RAM restores the ROM mapping and keeps the bytes until the cartridge session ends. A new session starts with `$FF` in every byte.
+Sonic 3 writes `$01` to `$A130F1` at `$00B63C`. Its header declares 512 bytes on odd addresses from `$200001` through `$2003FF`. RAM starts selected when it lies beyond ROM. Where RAM overlaps ROM, as in Phantasy Star IV, ROM is initially visible. In the [control register](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L1221-L1261), bit 0 selects RAM and bit 1 protects it from writes. Deselecting RAM restores the ROM mapping and keeps the bytes until the cartridge session ends. The browser restores the saved bytes before running the first frame.
 
 The 2 MiB Sonic & Knuckles board (`MK-1563`) accepts control writes and checks for another cartridge above `$200000`. An [empty connector](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L326-L344) reads as `$FF` across the upper 2 MiB. Mirroring the base ROM there would supply a false second Sega header. Pairing cartridges is outside this implementation. The [board tests](../tests/boards.test.mjs) use generated images and retain diagnostics for unknown mappings.
 
@@ -179,7 +213,7 @@ NBA Jam Rev 1 executes `MOVE.W #1,($200000).L` at `$13FA88` after 196,124,896 CP
 
 The 68000 and the Z80 bank window share a chip. Rising clock edges sample data. Falling edges prepare the next bit or acknowledgment so a game can sample before raising the clock. Peeking at the port never advances the chip. A repeated START retains the address. Writes wrap within the current page and commit on STOP. Sequential reads wrap across the whole chip. The [generated cartridge tests](../tests/eeprom.test.mjs) drive these pins without a game file.
 
-Memory starts at `$FF` on each load. There is no modeled write-cycle busy interval or persistent storage yet. The frontend creates a new machine on Reset.
+Memory starts at `$FF` until a valid battery save is supplied. Reset loads committed bytes into a fresh machine. A write-cycle busy interval is still unmodeled.
 
 ### First CPU test
 
@@ -202,15 +236,19 @@ Offset   Bytes                     Purpose
 
 ## Processor and time
 
-Use one integer master clock. The initial values below follow the [Genesis Plus GX clock constants](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/system.h#L61-L66), [FM clock](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/sound/sound.c#L43-L44), [PSG divider](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/sound/psg.c#L47) and Sega’s display modes. They describe the standard non-interlaced NTSC target. Treat exact phase relationships as a measurement task.
+Use one integer master clock. The initial values below follow the [Genesis Plus GX clock constants](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/system.h#L61-L66), [FM clock](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/sound/sound.c#L43-L44), [PSG divider](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/sound/psg.c#L47) and Sega’s display modes. Both standards use the same chip dividers. Treat exact phase relationships as a measurement task.
 
 | Event | Master ticks or frequency |
 | --- | --- |
 | NTSC master | 53,693,175 Hz |
-| 68000 and YM2612 input | 7 ticks per clock, approximately 7.67045 MHz |
-| Z80 and PSG input | 15 ticks per clock, 3.579545 MHz |
+| PAL master | 53,203,424 Hz |
+| 68000 and YM2612 input | 7 ticks per clock |
+| Z80 and PSG input | 15 ticks per clock |
 | Standard scanline | 3,420 ticks, 228 Z80 T-states and a fractional 68000 budget |
-| Frame | 262 lines, 896,040 ticks, approximately 59.92274 Hz |
+| NTSC field | 262 lines, 896,040 ticks, approximately 59.92274 Hz |
+| PAL field | 313 lines, 1,070,460 ticks, approximately 49.70146 Hz |
+
+The browser converts elapsed time to master ticks using `machine.timing.masterHz`. The audio mixer, controller timeout and replay sample checks use the same oscillator.
 
 `Genesis.step()` runs one 68000 instruction, exception entry or stopped interval. `Genesis.runTicks(n)` accumulates a master tick deadline, finishing any instruction already started and charging the overshoot against the next slice. Calling `step()` explicitly starts a fresh budget at the resulting boundary. Each 68000 bus access synchronizes the Z80 and VDP before it starts and again at completion. Instruction ends synchronize any remaining internal time. At the same tick, a finishing Z80 transfer precedes a main CPU line change, which precedes the next Z80 cycle.
 
@@ -257,11 +295,13 @@ Without a grant the main CPU reads `$FF` from the sound window and writes have n
 
 ## Video
 
-The first profile implements NTSC Mode 5 with progressive output and double-resolution interlace. For register fields and memory formats, see the [Genesis Software Manual, part II](#hardware-references) and the [VDP command reference](https://www.plutiedev.com/vdp-commands). The numbers below describe the current timing model. Confirmation on a physical console remains open.
+The VDP implements NTSC and PAL Mode 5 with progressive output and double-resolution interlace. For register fields and memory formats, see the [Genesis Software Manual, part II](#hardware-references) and the [VDP command reference](https://www.plutiedev.com/vdp-commands). The numbers below describe the current timing model. Confirmation on a physical console remains open.
 
 ### Ports and transfers
 
-The [VDP](../src/vdp.ts) owns 64 KiB of VRAM, 64 color words in CRAM and 40 vertical scroll words in VSRAM. Writes to `$C00004` select a register or assemble a two-word command. The data port at `$C00000` uses the selected address and the auto-increment in register 15. A byte write drives both lanes. The Z80 can access these ports through `$7F00`. A status read clears the half-command latch and sprite flags. Debugger peeks preserve them.
+The [VDP](../src/vdp.ts) owns 64 KiB of VRAM, 64 color words in CRAM and 40 vertical scroll words in VSRAM. Writes to `$C00004` select a register or update the memory command. The data port at `$C00000` uses the selected address and the auto-increment in register 15. A byte write drives both lanes. The Z80 can access these ports through `$7F00`. A status read clears the half-command latch and sprite flags. Debugger peeks preserve them.
+
+A [first control word](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L777-L828) immediately updates A13–A0 and CD1–CD0. A second word supplies the high address and command bits and can request DMA. A data write between them uses the first word with the previously latched high bits, then ends the command. Auto-increment changes the current address independently of the high address latch. Joe Montana Football uses shortened writes to position the rows of the SEGA logo. Both Bulls games use them for title graphics and palette changes. The [port tests](../tests/vdp.test.mjs) cover row placement, bank crossings, status reads and target selection.
 
 Each of the four FIFO entries retains its destination, command and data until serviced. A VRAM word needs two slots. A CRAM or VSRAM word needs one. A read command starts a prefetch and each data read schedules the next one. In the H32 [CPU tests](../tests/vdp.test.mjs), the fifth VRAM write waits 399 ticks and completes at tick 511. A read behind a queued write waits 889 ticks and completes at tick 973.
 
@@ -280,7 +320,9 @@ Length zero represents 65,536 units. The [transfer tests](../tests/vdp.test.mjs)
 
 ### Beam and interrupts
 
-A frame has 262 lines of 3,420 master ticks. Line 0 starts at tick 0. The horizontal interrupt counter reloads from register 10 and counts down through line 224. After the final blank line reloads the counter, the next frame includes line zero. Register 10 set to zero generates 225 requests per complete frame with prompt acknowledgement. Register 0 enables level 4. The VDP publishes the completed image at line 224, tick 766,080 within the frame. The vertical request follows at offset 770 in H32 or 788 in H40. Register 1 enables level 6. Acknowledging level 6 exposes a pending level 4. The independent Z80 interrupt runs from the vertical request until line 225 even if the 68000 interrupt is masked.
+Each scanline takes 3,420 master ticks. The following example uses 224 visible lines. Line 0 starts at tick 0. The horizontal interrupt counter reloads from register 10 and counts down through line 224. After the final blank line reloads the counter, the next frame includes line zero. Register 10 set to zero generates 225 requests per complete frame with prompt acknowledgement. Register 0 enables level 4. The VDP publishes the completed image at line 224, tick 766,080 within the frame. The vertical request follows at offset 770 in H32 or 788 in H40. Register 1 enables level 6. Acknowledging level 6 exposes a pending level 4. The independent Z80 interrupt runs from the vertical request until line 225 even if the 68000 interrupt is masked.
+
+PAL sets bit 0 of the VDP status word. Register 1 bit 3 selects 240 visible lines on PAL. The renderer samples the height on the first active line of each field. For 240 lines, image publication and vertical interrupt timing move to line 240, and the Z80 pulse ends on line 241. The [PAL vertical counter](https://www.plutiedev.com/mirror/kabuto-hardware-notes) wraps after `$102` in 224-line mode or `$10A` in 240-line mode. See the [reference counter table](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L160-L167).
 
 The H/V port at `$C00008` follows the [counter discontinuities](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/hvc.h#L144-L177) and can be frozen with register 0. Width changes take effect for draw and vertical interrupt timing on the next line. The tests check the [blanking edges](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L57-L64), [Z80 pulse](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/system.c#L491-L525), STOP wakeup and interrupt return. Pass `videoTrace` to `Genesis` to record frame, DMA, stall and interrupt events with their line and tick.
 
@@ -290,14 +332,14 @@ The [renderer](../src/mode5.ts) samples a line at the end of horizontal blanking
 
 | Mode | Visible pixels | Sprite entries | Sprites per line | Sprite dots per line |
 | --- | --- | --- | --- | --- |
-| H32 | 256 × 224 | 64 | 16 | 256 |
-| H40 | 320 × 224 | 80 | 20 | 320 |
+| H32 | 256 × 224 or 256 × 240 (PAL) | 64 | 16 | 256 |
+| H40 | 320 × 224 or 320 × 240 (PAL) | 80 | 20 | 320 |
 
 Linked sprites use column-major tiles. Clipped and transparent sprites spend fetch bandwidth. The [rendering tests](../tests/render.test.mjs) separate dot exhaustion from count overflow and cover zero-X masking, overlap, collision and priority. The renderer reads the sprite table directly. Hardware sprite caching, mid-line effects and shadow/highlight remain open.
 
 **Interlace mode 2** — When register 12 bits 2 and 1 are both set, [planes and the window](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L2161-L2225) use 8 × 16 patterns with ten-bit indices. The horizontal scroll table still advances once per field line. [Sprites](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L4575-L4600) use ten-bit Y coordinates biased by 256. The [vertical counter](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L1463-L1473) doubles the line number and exposes V8 on V0. Status bit 4 identifies the odd field.
 
-The scheduler retains 224 active lines per field and the same interrupt and audio cadence. For each line the renderer samples both rows at the current scroll position to avoid combing during movement. Only the active field sets sprite status. The browser displays the resulting 256 × 448 or 320 × 448 image at the same aspect ratio and returns to 224 rows when the mode clears. This approximates the display without modeling half-line timing.
+The scheduler retains the selected field height and interrupt and audio cadence. For each line the renderer samples both rows at the current scroll position to avoid combing during movement. Only the active field sets sprite status. The browser displays 448 or 480 rows at the same aspect ratio and returns to the progressive height when the mode clears. This approximates the display without modeling half-line timing.
 
 `Genesis.runFrame()` returns the latest completed image at an instruction boundary. Each image has a fresh row-major RGBA buffer with three-bit channels expanded to 0–255 and alpha 255. Run `npm run video` to boot [Signal Point](../scripts/video-cartridge.mjs). The cartridge uploads [original artwork](../scripts/coast.mjs) through VDP ports with the display blank, then enables it for frame 2. The SHA-256 covers only the unscaled pixel bytes.
 
@@ -329,6 +371,8 @@ Use `machine.bus.io.setPad(1, { right: true, a: true })` or pass `null` to disco
 The pad returns to the initial phase after approximately 1.5 ms without a rising edge. This timeout is a model parameter. For the sequence see [Sega’s six-button specification](#hardware-references), [Genesis Plus GX controller logic](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/input_hw/gamepad.c#L128-L175) and [our controller tests](../tests/io.test.mjs).
 
 The [browser adapter](../controllers.js) polls focused pages for new presses, including controllers with an empty mapping string. The profile key uses the browser’s controller ID, mapping type and button/axis counts. Identical devices presenting the same ID and shape share a profile. Automatic selection follows the last active controller. Pinned selection waits for the matching profile. Physical button order depends on the device and browser. The [setup guide](../README.md#gamepad-setup) lists the browser defaults for both layouts. A stored profile takes priority. The [mapping tests](../tests/gamepads.test.mjs) also replay the different button order from a live Linux joystick test on a raw `0079:0011` device.
+
+**Forgotten Worlds** — On a six-button port the game reaches Game Over immediately after the introductory scene. With identical inputs on a three-button port it enters stage one. This [compatibility issue](https://github.com/OpenEmu/OpenEmu/issues/1120) is handled in the browser’s [pad selection](../src/gamepads.ts). Product `00004016` selects three buttons on load and reset. Any pad type change during that session is temporary. The saved preference and device mappings remain available when switching games. A failed cartridge load leaves the current layout intact.
 
 The guided button test locks to the current controller, waits for release between steps and rejects simultaneous or duplicate inputs. A disconnect, focus loss or cancellation discards the draft. Applying a complete layout updates the profile and pad type. L/R have no dedicated Genesis lines and remain available for manual assignment.
 
@@ -377,8 +421,26 @@ A Sonic run of 17,978 frames produced 14,400,826 stereo sample pairs at 48 kHz o
 
 ## Persistence and repeatability
 
-Keep battery data separate from snapshots. Validate SRAM start, end, capacity and connected byte lanes before mapping. Model EEPROM protocols and larger banked cartridges as separate board types. Avoid identifying a board by filename.
+### Machine snapshots
 
-Key battery data by normalized cartridge hash and board. Include a format version, profile, cartridge and optional firmware hashes in each save slot. Serialize both CPUs, RAM, VDP memories, buffered commands, FIFO, beam, DMA, IRQs, bus ownership, bank latch, sound phases and timers, controller phases and clock remainders. Exclude the DOM, Web Audio queue and display filters.
+`Genesis.saveState()` returns an independent `Uint8Array`. The [binary codec](../src/state.ts) writes a SHA-256 digest, format identifier, revision, normalized ROM hash, mapper, timing standard and mixer rate. It limits the entire record to 8 MiB. Device methods traverse their own fields in a fixed order. Update the version when changing that order. Fixed-size typed arrays retain their native byte order.
 
-Decode a restore into a candidate machine. Reject corrupt, incompatible or wrong-game data before replacing the running session. Keep a failed battery write recoverable. Bind every asynchronous save to the original session so a late completion cannot overwrite another cartridge. Verify restore with an input replay and compare state, raw pixels and pre-volume audio at each frame.
+`Genesis.loadState(bytes)` checks the record and builds a separate machine with the same immutable cartridge and hooks. It reads device state without issuing reset bus cycles. Only a completed decode with consistent clocks and no trailing bytes replaces the live machine. The [automated tests](../tests/state.test.mjs) cover corruption, wrong games, mismatched profiles, interleaved copies, partially drawn images and active transfers.
+
+- A snapshot falls between 68000 instructions. It includes prefetch, IRQs, waits, arbiter reservations, the target tick and the fractional tick left by `runMilliseconds`. The sound bus rebuilds a suspended Z80 generator from the starting registers and completed cycle inputs. The arbiter then restores its exact grant timeline.
+- The VDP stores the partial image and last completed frame, including whether they share a buffer. FIFO entries, buffered reads, DMA state, beam timing and sprite masking survive. The mixer stores chip phases, timers, envelopes and undrained stereo samples.
+- Cartridge state includes ROM page selectors, SRAM control, EEPROM protocol and pending page writes. The SVP saves its DSP, writable instruction RAM, shared memory and port cursors. Immutable game code, browser objects, display filters and the Web Audio playback queue stay out of the snapshot.
+
+### Browser storage
+
+The [browser](../progress.js) saves nine slots per game in IndexedDB. A quick slot remains in memory. The store keeps a fallback copy until a write commits. The game key and slot are captured before asynchronous work, and the active session must still match before applying a result. A failed write keeps the copy available for the current tab. Loading flushes stale audio, clears held buttons, redraws the saved picture and retains the current pause state and controller layout.
+
+`saveBattery()` and `loadBattery(bytes)` use a separate versioned record for committed SRAM or EEPROM bytes. The browser checks for changes once a second and on pause, replacement, eject and page hide. It writes changed records to local storage, retains failed updates for retry and restores them before the new machine’s first frame. The UI uses `loadState(bytes, { preserveBattery: true })` so an older snapshot cannot immediately rewind the current cartridge memory. The core defaults to exact replay with battery bytes included.
+
+### Restore comparison
+
+`npm run compare-state -- "roms/example.md" 900` runs 900 frames, advances 170,123 master ticks into the next interval, saves, runs 120 frames and restores. The [comparison script](../scripts/compare-state.mjs) replays timestamped pad changes and checks each frame’s ticks, PC, full serialized machine including RAM, RGBA image and pre-volume stereo samples. The JSON report contains hashes and inputs. Use the optional `race` or `fight` profile for Virtua Racing or Super Street Fighter II. The [mid-copy test](../tests/state.test.mjs) separately starts a VRAM transfer and saves it while active.
+
+### Offline build
+
+`npm run build` runs TypeScript and [bundles the page](../scripts/build-app.mjs) with esbuild. `dist/ts-GEN.html` and `dist/app/index.html` are identical. The builder inlines the app, styles, standby art, font and license notices. No ROM directory, battery files or snapshots are build inputs. The development page continues to use `dist/app.js`.

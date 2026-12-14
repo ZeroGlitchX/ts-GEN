@@ -1,6 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ButtonTest, bindings, bind, mappedInputs, padName, profileId, readInputs } from "../dist/gamepads.js";
+import { ButtonTest, bindings, bind, mappedInputs, padLayout, padName, profileId, readInputs } from "../dist/gamepads.js";
+import { parseCartridge } from "../dist/cartridge.js";
+import { interleave, testCartridge } from "../scripts/fixture.mjs";
+
+test("Forgotten Worlds selects a temporary three-button pad by product in raw and SMD images", () => {
+    const rom = testCartridge();
+    rom.set(Buffer.from("GM 00004016-00"), 0x180);
+    for (const bytes of [rom, interleave(rom)]) {
+        const { info } = parseCartridge(bytes, { filename: "renamed.bin" });
+        assert.deepEqual(padLayout(info.header.product, "6"), { buttons: "3", temporary: true });
+    }
+    assert.deepEqual(padLayout("GM 000040160-0", "6"), { buttons: "6", temporary: false });
+    assert.deepEqual(padLayout("GM T-50366 -00", "3"), { buttons: "3", temporary: false });
+    assert.deepEqual(padLayout(undefined, "6"), { buttons: "6", temporary: false });
+});
 
 function device(id, buttons, axes, mapping = "") {
     return { id, mapping, index: 0, axes: Array(axes).fill(0),

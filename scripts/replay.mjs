@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { Genesis } from "../dist/genesis.js";
-import { MASTER_HZ } from "../dist/mixer.js";
 
 const [path, duration = "1320", mode = "repeat"] = process.argv.slice(2);
 const frames = Number(duration);
@@ -30,7 +29,7 @@ function play(machine) {
         const pcm = machine.audio.drain();
         samples += pcm.length / 2;
         for (const value of pcm) peak = Math.max(peak, Math.abs(value));
-        const ideal = machine.masterTicks * machine.audio.sampleRate / MASTER_HZ;
+        const ideal = machine.masterTicks * machine.audio.sampleRate / machine.timing.masterHz;
         const drift = ideal - samples;
         assert.ok(drift >= 0 && drift < 1, "Audio drift reached one sample");
         maxDrift = Math.max(maxDrift, drift);

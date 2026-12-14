@@ -1,3 +1,5 @@
+/** Renders Mode 5 scanlines from scrolling planes, the window, sprites and palette memory. */
+import type { State } from "./state.js";
 import type { Width } from "./videoTiming.js";
 
 const sizes = [32, 64, 32, 128];
@@ -112,5 +114,10 @@ export class Mode5 {
             output[at++] = 255;
         }
         return flags;
+    }
+
+    syncState(s: State): void {
+        this.maskNext[0] = s.flag(this.maskNext[0]);
+        this.maskNext[1] = s.flag(this.maskNext[1]);
     }
 }

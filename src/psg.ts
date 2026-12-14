@@ -1,5 +1,7 @@
+/** Generates the programmable sound generator’s three tone channels and noise output. */
+import type { State } from "./state.js";
 // Three square waves and the Sega 16-bit noise shifter. One divider step is
-// 16 PSG input clocks, or 240 NTSC master ticks.
+// 16 PSG input clocks, or 240 master ticks.
 const gain = Float64Array.from({ length: 16 }, (_, i) => i === 15 ? 0 : 10 ** (-i / 10));
 
 export class PSG {
@@ -58,5 +60,16 @@ export class PSG {
             this.shift = (this.shift >>> 1) | ((feedback & 1) << 15);
         }
         return sum + gain[this.levels[3]] * (this.shift & 1 ? 1 : -1);
+    }
+
+    syncState(s: State): void {
+        this.latch = s.number(this.latch);
+        s.block(this.period);
+        s.block(this.count);
+        s.block(this.levels);
+        s.block(this.polarities);
+        this.noise = s.number(this.noise);
+        this.shift = s.number(this.shift);
+        this.clock = s.number(this.clock);
     }
 }

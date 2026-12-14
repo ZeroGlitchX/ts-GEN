@@ -1,3 +1,5 @@
+/** Synthesizes six channels of FM audio and models the YM2612 timers, DAC and modulation. */
+import type { State } from "./state.js";
 // The six-channel OPN2 produces one stereo pair per 144 input clocks.
 // This is a sample-domain model. It does not simulate the multiplexed analog output.
 export const FM_TICKS = 144 * 7;
@@ -105,6 +107,25 @@ class Operator {
         this.phase = (this.phase + step + 1048576) % 1048576;
         return wave[index] * volume;
     }
+
+    syncState(s: State): void {
+        this.phase = s.number(this.phase);
+        this.attenuation = s.number(this.attenuation);
+        this.keyed = s.flag(this.keyed);
+        this.multiple = s.number(this.multiple);
+        this.detune = s.number(this.detune);
+        this.level = s.number(this.level);
+        this.attack = s.number(this.attack);
+        this.decay = s.number(this.decay);
+        this.sustain = s.number(this.sustain);
+        this.release = s.number(this.release);
+        this.threshold = s.number(this.threshold);
+        this.scale = s.number(this.scale);
+        this.am = s.flag(this.am);
+        this.ssg = s.number(this.ssg);
+        this.inverted = s.flag(this.inverted);
+        this.state = s.choice(this.state, ["attack", "decay", "sustain", "release", "hold", "off"]);
+    }
 }
 
 class Channel {
@@ -132,6 +153,16 @@ class Channel {
             alg === 2 ? first + third : alg === 3 ? second + third : alg < 5 ? third : alg === 5 ? first : 0, pm, am);
         const mix = fourth + (alg >= 4 ? second : 0) + (alg >= 5 ? third : 0) + (alg === 7 ? first : 0);
         return Math.max(-1, Math.min(1, mix));
+    }
+
+    syncState(s: State): void {
+        this.pan = s.number(this.pan);
+        this.pitch = s.number(this.pitch);
+        this.algorithm = s.number(this.algorithm);
+        this.feedback = s.number(this.feedback);
+        this.previous = s.number(this.previous);
+        this.older = s.number(this.older);
+        for (const operator of this.ops) operator.syncState(s);
     }
 }
 
@@ -243,5 +274,27 @@ export class YM2612 {
             if (channel.pan & 128) this.left += sample;
             if (channel.pan & 64) this.right += sample;
         }
+    }
+
+    syncState(s: State): void {
+        s.block(this.special);
+        this.address[0] = s.number(this.address[0]);
+        this.address[1] = s.number(this.address[1]);
+        this.high = s.number(this.high);
+        this.specialHigh = s.number(this.specialHigh);
+        this.timerA = s.number(this.timerA);
+        this.timerB = s.number(this.timerB);
+        this.mode = s.number(this.mode);
+        this.flags = s.number(this.flags);
+        this.busyUntil = s.number(this.busyUntil);
+        this.lfo = s.number(this.lfo);
+        this.lfoCounter = s.number(this.lfoCounter);
+        this.dac = s.number(this.dac);
+        this.dacOn = s.flag(this.dacOn);
+        this.left = s.number(this.left);
+        this.right = s.number(this.right);
+        this.nextA = s.optional(this.nextA === Infinity ? undefined : this.nextA) ?? Infinity;
+        this.nextB = s.optional(this.nextB === Infinity ? undefined : this.nextB) ?? Infinity;
+        for (const channel of this.channels) channel.syncState(s);
     }
 }

@@ -60,7 +60,7 @@ function host(bus, banked = false) {
         stop();
         return result;
     }
-    return { start, send, select, read, write };
+    return { start, stop, send, select, read, write };
 }
 
 test("Acclaim 16M accepts the 68000 immediate word store and drives D1 across the overlay", () => {
@@ -123,4 +123,26 @@ test("the Z80 cartridge window sees the same serial pins as the 68000", () => {
     assert.equal(bus.sound.read(0x8001), 2);
     bus.sound.write(0x8001, 0);
     assert.equal(bus.read16(port), 0);
+});
+
+test("save states preserve the EEPROM page in flight and battery saves contain only committed bytes", () => {
+    const rom = cartridge("GM T-081326 01");
+    const machine = new Genesis(rom);
+    const serial = host(machine.bus);
+    serial.write(5, 0x41);
+    serial.select(5);
+    serial.send(0x42);
+    const mid = machine.saveState();
+    const previous = machine.saveBattery();
+    serial.stop();
+    assert.deepEqual(serial.read(5, 1), [0x42]);
+    machine.loadState(mid);
+    host(machine.bus).stop();
+    assert.deepEqual(host(machine.bus).read(5, 1), [0x42]);
+    const saved = machine.saveBattery();
+    machine.loadROM(rom);
+    machine.loadBattery(previous);
+    assert.deepEqual(host(machine.bus).read(5, 1), [0x41]);
+    machine.loadBattery(saved);
+    assert.deepEqual(host(machine.bus).read(5, 1), [0x42]);
 });

@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Technical design](TECHNICAL.md) · [Hardware references](TECHNICAL.md#hardware-references)
 
-**Current milestone** — Milestone 4 is complete. The [browser app](../index.html) runs local cartridges with sound and live controls after `npm run build`. Milestone 5 covers persistent progress, broader hardware support and offline packaging.
+**Current milestone** — Milestone 5 is complete. Run `npm run build` for the [browser app](../index.html) and offline `dist/ts-GEN.html`. The app has persistent slots, quick saves and separate cartridge memory.
 
 ## First playable target
 
@@ -93,17 +93,30 @@ Both games ran from local files in Chrome. The browser checks also covered both 
 - [Parallel RAM and empty lock-on mapping](TECHNICAL.md#parallel-ram-and-lock-on) brought Sonic 3 to Angel Island and standalone Sonic & Knuckles to Mushroom Hill with simulated input. Phantasy Star II, Phantasy Star IV and Tecmo Super Bowl also cleared their earlier startup failures. The 360-frame check reached a nonuniform image in 96 of 97 files. Virtua Racing still stopped at `$30FE08`. Use `npm run smoke` to repeat the startup check.
 - [Interlace mode 2](TECHNICAL.md#native-frames) fixed scrambled graphics in Sonic 2’s two-player demo. A 4,900-frame run without input switched from 224 to 448 rows for the demo and back to 224. The [renderer tests](../tests/render.test.mjs) exercise both widths, scrolling, sprites and the return to progressive output.
 - All 117 automated tests passed. Power-on replays matched video, stereo samples, sound register write counts and elapsed ticks for Sonic 2 (3,500 frames without input), Sonic 3 (2,400 frames) and Sonic & Knuckles (1,850 frames).
+- [Short VDP commands](TECHNICAL.md#ports-and-transfers) restored both Bulls title screens and the opening SEGA logo in Joe Montana Football. [Three-button mode](TECHNICAL.md#controllers) let Forgotten Worlds reach the first stage after the cutscene. All 121 tests passed. The three Sonic replays above produced the same results after the port change, and 96 of 97 files still passed the 360-frame startup check.
+- [Automatic PAL selection](TECHNICAL.md#region-selection) cleared the Konami logo in the European Hyperstone Heist and the region warning in Thunder Force IV. Both reached gameplay in Chrome. All 128 tests passed. The expanded 101-file library yielded 99 nonuniform images over 360 frames. Virtua Racing still stopped on a cartridge write, and the loader rejected the 5 MiB Super Street Fighter II image.
+- [Super Street Fighter II bank switching](TECHNICAL.md#super-street-fighter-ii) brought the USA cartridge to character selection and a playable fight in Chrome. A 2,200-frame power-on replay matched video, stereo audio, sound write counts and elapsed ticks. All 132 automated tests passed. In the 360-frame startup check, 100 of 101 local files produced a nonuniform image. Virtua Racing still stopped at `$30FE08`.
+- [Sega Virtua Processor support](TECHNICAL.md#sega-virtua-processor) cleared Virtua Racing’s stop at `$30FE08`. In Chrome, the USA game reached the Beginner course and the car accelerated to 239 km/h using simulated six-button input. Reset, eject, a switch to Super Street Fighter II and reloading Virtua Racing also passed. Two 2,400-frame runs matched video, audio, write counts and elapsed ticks. All 140 automated tests passed. All 101 local cartridges completed the 360-frame startup check and produced a nonuniform image. Longer play remains a separate check.
 
 ### 5. Protect progress and package the emulator
 
 - [x] Decode in-session parallel cartridge RAM. Test byte lanes, ROM overlays and write protection.
-- [ ] Persist cartridge memory separately from versioned save slots. Test failed writes, a wrong cartridge, a corrupt snapshot and a late save during eject.
-- [ ] Record timestamped inputs and build a local comparison report. Restore a state mid-transfer and compare the next 120 frames of CPU state, RAM, video and audio.
+- [x] Persist cartridge memory separately from versioned save slots. Test failed writes, a wrong cartridge, a corrupt snapshot and a late save during eject.
+- [x] Record timestamped inputs and build a local comparison report. Restore a state mid-transfer and compare the next 120 frames of CPU state, RAM, video and audio.
 - [x] Support both pad types with tested TH transitions and per-controller bindings. The browser starts in six-button mode and remembers the last selection.
-- [ ] Add PAL timing as an independently selectable option with its own tests. Prioritize additional EEPROM boards, banked cartridges, TMSS and interlace timing refinements using measured compatibility gaps.
-- [ ] Build the eventual single-file HTML download. Embed code, licensed fonts and original artwork. Verify an offline launch via `file://`, cartridge selection, sound unlock, displays, input and save behavior.
+- [x] Add automatic PAL timing and per-load core overrides with [dedicated tests](../tests/region.test.mjs).
+- [x] Map Super Street Fighter II across 68000, Z80 and video DMA accesses. Verify power-on and reset with [generated cartridges](../tests/ssf2.test.mjs).
+- [x] Run the Virtua Racing DSP program against shared cartridge RAM and model delayed video DMA. Exercise both processors with [generated programs](../tests/svp.test.mjs).
+- [x] Build the single-file HTML download. Embed code, licensed fonts and original artwork. Verify an offline launch via `file://`, cartridge selection, sound unlock, displays, input and save behavior.
 
-**Exit check** — Show equivalent save identity for raw and interleaved copies. Verify that a failed restore leaves the running game and its battery data intact. Compare the standalone build with the development build using the same replay. Audit the artifact for private files and network dependencies.
+**Exit check** — Type checking and all 151 automated tests passed. Every TypeScript source file includes a short module description.
+
+- [State tests](../tests/state.test.mjs) matched the next 120 frames across a mid-copy restore. They also exercised a suspended Z80 instruction, partial rendering, a failed battery write and bad snapshots. The [EEPROM tests](../tests/eeprom.test.mjs) restored a pending page before STOP.
+- All 101 local games rendered during 360-frame startup checks. Each also reproduced three frames of video, stereo audio and final machine state after a save and load. The [120-frame comparison](TECHNICAL.md#restore-comparison) covered Sonic 2, Sonic 3, Thunder Force IV, both NBA Jam editions, Super Street Fighter II and Virtua Racing. This samples play at specific points.
+- Chrome verified numbered slots after reload, paused and running loads, quick keys, invalid data, blocked storage and delayed save and load completions after eject. A generated SRAM cartridge retained its counter through reset, eject, reload, rename and interleaving. The controls fit at 1280 × 720, 1024 × 768, 390 × 844 and 320 × 680.
+- The offline page made no additional requests. Its assets include the font, notices and standby art. The audit found no private paths or local game filenames. Chrome compared 120 frames of video and stereo samples at frame 1,860 of Virtua Racing and frame 1,540 of Super Street Fighter II. The development and offline pages matched before and after restore with the same timed inputs.
+
+**Further hardware work** — Prioritize additional boards, TMSS and interlace timing when hardware tests or new cartridges expose a measurable gap.
 
 ## How to investigate a difference
 

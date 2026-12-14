@@ -1,3 +1,5 @@
+/** Executes Motorola 68000 instructions, including prefetch, interrupts, traps and bus cycles. */
+import type { State } from "./state.js";
 import { hex } from "./bus.js";
 import { divsClocks, divuClocks, popcount } from "./m68kTiming.js";
 
@@ -823,5 +825,22 @@ export class M68k {
         this.nz(value, size);
         this.sr |= carry | (overflow ? V : 0);
         this.write(dest, value);
+    }
+
+    syncState(s: State): void {
+        s.block(this.d);
+        s.block(this.a);
+        s.block(this.prefetch);
+        this.pc = s.int(this.pc);
+        this.sr = s.int(this.sr);
+        this.clocks = s.int(this.clocks);
+        this.stopped = s.flag(this.stopped);
+        this.otherSP = s.int(this.otherSP);
+        this.start = s.number(this.start);
+        this.op = s.number(this.op);
+        this.fetched = s.flag(this.fetched);
+        this.irq = s.int(this.irq, 7);
+        this.level7 = s.flag(this.level7);
+        this.tracePending = s.flag(this.tracePending);
     }
 }

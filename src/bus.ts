@@ -1,8 +1,11 @@
+/** Routes 68000 memory accesses and synchronizes the cartridge, video, audio and controller devices. */
+import type { State } from "./state.js";
 import type { CartridgeBoard } from "./boards.js";
 import { Arbiter, M68K_TICK, MAIN_TRANSFER, type Transfer } from "./arbiter.js";
 import type { M68k } from "./m68k.js";
 import { Vdp, videoPort, type VideoEvent } from "./vdp.js";
 import { Mixer, psgPort } from "./mixer.js";
+import { NTSC, type Timing } from "./region.js";
 import { IO } from "./io.js";
 import { SoundBus, type SoundEvent } from "./soundBus.js";
 
@@ -29,7 +32,7 @@ function aligned(address: number) {
 export class MainBus {
     private readonly ram = new Uint8Array(0x10000);
 
-    readonly io = new IO();
+    readonly io: IO;
     readonly audio: Mixer;
     readonly sound: SoundBus;
     readonly vdp: Vdp;
@@ -41,16 +44,22 @@ export class MainBus {
     constructor(private readonly rom: Uint8Array, private readonly trace?: (event: BusAccess) => void,
         private readonly now: () => number = () => 0, soundTrace?: (event: SoundEvent) => void,
         transferTrace?: (transfer: Transfer) => void, videoTrace?: (event: VideoEvent) => void,
-        irq?: (level: number) => void, sampleRate = 48000, private readonly board?: CartridgeBoard) {
-        this.audio = new Mixer(sampleRate);
+        irq?: (level: number) => void, sampleRate = 48000, private readonly board?: CartridgeBoard,
+        timing: Timing = NTSC) {
+        this.io = new IO(timing);
+        this.audio = new Mixer(sampleRate, timing);
         this.arbiter = new Arbiter(transferTrace);
         this.vdp = new Vdp({
             trace: videoTrace, irq, zIRQ: on => this.sound.cpu.setIRQ(on),
-            memory: address => address < this.rom.length || address >= RAM_BASE || board?.readsMemory(address)
-                ? this.peek16(address) : 0xffff,
+            delayDMA: board?.delayDMA?.bind(board),
+            memory: (address, tick) => {
+                board?.sync?.(tick);
+                return address < this.rom.length || address >= RAM_BASE || board?.readsMemory(address)
+                    ? this.peek16(address) : 0xffff;
+            },
             available: tick => this.arbiter.available(tick),
             reserve: (tick, ticks) => this.arbiter.scheduleDMA(tick, ticks)
-        });
+        }, timing);
         this.sound = new SoundBus(rom, this.ram, soundTrace, this.arbiter, this.vdp, this.audio, board);
     }
 
@@ -67,6 +76,7 @@ export class MainBus {
     }
 
     resetDevices(): void {
+        this.board?.reset?.();
         this.io.reset();
         this.sound.reset(true, this.now());
         this.sound.request(false, this.now());
@@ -77,6 +87,7 @@ export class MainBus {
     syncDevices(tick: number): void {
         this.sound.sync(tick);
         this.vdp.sync(tick);
+        this.board?.sync?.(tick);
     }
 
     private sync(address: number, write = false): void {
@@ -113,7 +124,7 @@ export class MainBus {
 
     peek8(address: number): number {
         address &= ADDRESS_MASK;
-        if (address >= 0x200000 && this.board?.readsMemory(address)) return this.board.read(address);
+        if (this.board?.readsMemory(address)) return this.board.read(address);
         if (address < this.rom.length) return this.rom[address];
         // Smaller power-of-two ROMs leave the upper cartridge address pins disconnected.
         if (address < 0x400000 && !(this.rom.length & (this.rom.length - 1))) {
@@ -143,6 +154,7 @@ export class MainBus {
         address &= ADDRESS_MASK;
         this.sync(address);
         const value = videoPort(address) ? this.vdp.read(address) >>> (address & 1 ? 0 : 8) & 255 : this.peek8(address);
+        this.board?.acknowledgeRead?.(address);
         this.record("read", 8, address, value);
         return value;
     }
@@ -153,6 +165,7 @@ export class MainBus {
         // A branch at the last ROM word can discard a speculative fetch past the chip.
         aligned(address);
         const value = videoPort(address) ? this.vdp.read(address) : access === "fetch" && address === this.rom.length ? 0xffff : this.peek16(address);
+        this.board?.acknowledgeRead?.(address);
         this.record(access, 16, address, value);
         return value;
     }
@@ -207,5 +220,15 @@ export class MainBus {
             this.ram[offset + 1] = value & 0xff;
         } else this.deviceWrite(address, value, true);
         this.record("write", 16, address, value);
+    }
+
+    syncState(s: State): void {
+        s.block(this.ram);
+        this.io.syncState(s);
+        this.vdp.syncState(s);
+        this.audio.syncState(s);
+        this.sound.syncState(s);
+        this.arbiter.syncState(s);
+        this.board?.syncState?.(s);
     }
 }

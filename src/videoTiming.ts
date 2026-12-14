@@ -1,5 +1,8 @@
+/** Calculates video counters, blanking intervals and memory access slots for each display width. */
+import { NTSC, type Timing } from "./region.js";
+
 export const LINE_TICKS = 3420;
-export const FRAME_LINES = 262;
+export const FRAME_LINES = NTSC.lines;
 export const FRAME_TICKS = LINE_TICKS * FRAME_LINES;
 export const HEIGHT = 224;
 export type Width = 256 | 320;
@@ -30,9 +33,10 @@ export function hBlank(offset: number, wide: boolean): boolean {
 // one H-counter value from E4 to F7. Outside that interval it advances every 16 ticks.
 const sync40 = [280, 288, 304, 321, 341, 361, 381, 399, 419, 439, 459, 478, 497, 517, 537, 557, 575, 595, 615, 635];
 
-export function counter(tick: number, wide: boolean, interlace = 0): number {
-    const line = Math.floor(tick / LINE_TICKS) % FRAME_LINES;
-    let v = line <= 0xea ? line : line - FRAME_LINES;
+export function counter(tick: number, wide: boolean, interlace = 0, timing: Timing = NTSC, visible = HEIGHT): number {
+    const line = Math.floor(tick / LINE_TICKS) % timing.lines;
+    const last = timing.standard === "PAL" ? (visible === 240 ? 0x10a : 0x102) : 0xea;
+    let v = line <= last ? line : line - timing.lines;
     if (interlace & 2) {
         if (interlace === 6) v <<= 1;
         // Interlace exposes V8 on V0. Field parity is a separate status bit.

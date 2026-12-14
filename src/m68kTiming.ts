@@ -1,3 +1,4 @@
+/** Calculates variable 68000 instruction costs for multiply and divide operations. */
 export function popcount(value: number): number {
     let count = 0;
     while (value) { count++; value &= value - 1; }

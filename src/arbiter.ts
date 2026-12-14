@@ -1,3 +1,5 @@
+/** Coordinates main bus transfers, refresh delays, sound CPU access and video DMA reservations. */
+import type { State } from "./state.js";
 export const M68K_TICK = 7;
 export const Z80_TICK = 15;
 export const MAIN_TRANSFER = 4 * M68K_TICK;
@@ -96,4 +98,16 @@ export class Arbiter {
     }
 
     setBankEnd(tick: number): void { this.bankEnd = tick; }
+
+    syncState(s: State): void {
+        this.mainEnd = s.int(this.mainEnd);
+        this.bankEnd = s.int(this.bankEnd);
+        this.refreshAt = s.int(this.refreshAt);
+        const count = s.int(this.holds.length, 65536);
+        for (let i = 0; i < count; i++) {
+            const start = s.int(this.holds[i]?.start ?? 0);
+            const end = s.int(this.holds[i]?.end ?? 0);
+            if (s.loading) this.holds.push({ start, end });
+        }
+    }
 }

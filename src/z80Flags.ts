@@ -1,3 +1,4 @@
+/** Computes Z80 arithmetic, parity, block instruction and undocumented flag bits. */
 // P/V is parity for logical operations and signed overflow for arithmetic.
 export const S = 0x80, Z = 0x40, Y = 0x20, H = 0x10, X = 8, PV = 4, N = 2, C = 1;
 export const XY = X | Y;

@@ -1,3 +1,5 @@
+/** Schedules Z80 bus cycles, sound RAM, banked reads and bus ownership changes. */
+import type { State } from "./state.js";
 import type { CartridgeBoard } from "./boards.js";
 import { Arbiter, M68K_TICK, Z80_TICK } from "./arbiter.js";
 import { psgPort, type Mixer } from "./mixer.js";
@@ -238,5 +240,39 @@ export class SoundBus implements Z80Bus {
         }
         Object.assign(this.processor.state, saved.state);
         this.processor.tStates = saved.tStates;
+    }
+
+    syncState(s: State): void {
+        const snap = this.snapshot();
+        const registers = (values: Record<string, number | boolean>) => {
+            for (const [key, value] of Object.entries(values)) {
+                values[key] = typeof value === "boolean" ? s.flag(value) : s.number(value);
+            }
+        };
+        s.block(snap.ram);
+        registers(snap.state);
+        snap.tStates = s.int(snap.tStates);
+        snap.next = s.int(snap.next);
+        snap.held = s.flag(snap.held);
+        snap.requestAt = s.optional(snap.requestAt ?? undefined) ?? null;
+        snap.grantAt = s.optional(snap.grantAt ?? undefined) ?? null;
+        snap.bank = s.int(snap.bank, 511);
+        snap.fmWrites = s.int(snap.fmWrites);
+        snap.waiting = s.number(snap.waiting);
+        if (s.flag(!!snap.flight)) {
+            const f = snap.flight;
+            snap.flight = { start: s.int(f?.start ?? 0), end: s.int(f?.end ?? 0),
+                release: s.optional(f?.release), mapped: s.optional(f?.mapped) };
+        }
+        if (s.flag(!!snap.origin)) {
+            const origin = snap.origin ?? { state: { ...snap.state }, tStates: 0, inputs: [] as number[] };
+            registers(origin.state);
+            origin.tStates = s.int(origin.tStates);
+            const count = s.int(origin.inputs.length, 65536);
+            for (let i = 0; i < count; i++) origin.inputs[i] = s.int(origin.inputs[i] ?? 0, 255);
+            snap.origin = origin;
+        }
+        if (snap.flight && !snap.origin) throw new Error("Missing Z80 instruction");
+        if (s.loading) this.restore(snap);
     }
 }

@@ -1,3 +1,4 @@
+/** Executes Z80 sound CPU instructions as resumable bus cycles. */
 import { S, Z, H, XY, PV, N, C, sz, parity, addFlags, subFlags, blockXY, blockIOFlags } from "./z80Flags.js";
 
 export interface Z80Bus {

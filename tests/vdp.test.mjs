@@ -55,6 +55,54 @@ test("command halves, latch cancellation, buffered reads, byte swapping and incr
     assert.equal(v.cursor, 4);
 });
 
+test("one-word control writes position successive tile rows before the next data access", () => {
+    const v = setup();
+    address(v, 0xa000, 1);
+    for (const [row, word] of [[0, 0x8001], [1, 0x800c], [2, 0x8018]]) {
+        v.write(4, 0x661c + row * 128);
+        assert.equal(v.cursor, 0xa61c + row * 128);
+        v.write(0, word);
+    }
+    v.write(6, 0xc002); // CD1:CD0 also change immediately, switching VRAM to CRAM.
+    v.write(2, 0x0ec4);
+    v.sync(200);
+    const data = new DataView(v.vram.buffer);
+    assert.deepEqual([0xa61c, 0xa69c, 0xa71c].map(a => data.getUint16(a)), [0x8001, 0x800c, 0x8018]);
+    assert.equal(data.getUint16(0xa000), 0);
+    assert.equal(v.cram[1], 0xec4);
+});
+
+test("short commands reuse the last explicit high address even after auto-increment crosses banks", () => {
+    const v = setup();
+    address(v, 0x7ffe, 1);
+    v.write(0, 0x1234);
+    assert.equal(v.cursor, 0x8000);
+    v.write(4, 0x4080);
+    v.write(0, 0x5678);
+    v.write(4, 0x4100);
+    v.read(4); // status ends the pending pair without rolling back the first word
+    v.write(0, 0x9abc);
+    address(v, 0x80, 1);
+    v.write(0, 0xdef0);
+    v.sync(200);
+    const data = new DataView(v.vram.buffer);
+    assert.deepEqual([0x7ffe, 0x4080, 0x4100, 0x80, 0x8080].map(a => data.getUint16(a)),
+        [0x1234, 0x5678, 0x9abc, 0xdef0, 0]);
+});
+
+test("short writes retain upper command bits until another complete pair", () => {
+    const v = setup();
+    address(v, 0, 5);
+    v.write(4, 0x4002);
+    v.write(0, 0x01ab);
+    address(v, 0, 1);
+    v.write(4, 0x4002);
+    v.write(0, 0x2345);
+    v.sync(100);
+    assert.equal(v.vsram[1], 0x1ab);
+    assert.deepEqual([...v.vram.slice(2, 4)], [0x23, 0x45]);
+});
+
 test("queued writes remember their destinations across commands and mask CRAM and VSRAM", () => {
     const v = setup();
     address(v, 126, 3);

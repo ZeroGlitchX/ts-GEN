@@ -1,6 +1,7 @@
 import { setupControllers, configuring, sixButtons } from "./controllers.js";
+import { checkCartridgeSize } from "./src/cartridge.ts";
+import { setupProgress } from "./progress.js";
 import { Genesis } from "./src/genesis.ts";
-import { MASTER_HZ } from "./src/mixer.ts";
 
 const find = selector => document.querySelector(selector);
 const theme = find("#theme-toggle");
@@ -50,7 +51,7 @@ for (const button of modes) {
 
 const display = find("canvas");
 const graphics = display.getContext("2d", { alpha: false });
-let cartridge, machine, animation, lastTick, fraction = 0;
+let cartridge, machine, animation, lastTick;
 let selection = 0;
 let audio, gain, queuedUntil = 0;
 const playing = new Set();
@@ -136,12 +137,9 @@ function animate(now) {
     // Use elapsed time across refresh rates, with bounded recovery after a host stall.
     const elapsed = Math.max(0, Math.min(65, now - lastTick));
     lastTick = now;
-    fraction += elapsed * MASTER_HZ / 1000;
-    const ticks = Math.floor(fraction);
-    fraction -= ticks;
     try {
         const previous = machine.vdp.frame;
-        machine.runTicks(ticks);
+        machine.runMilliseconds(elapsed);
         if (machine.vdp.frame !== previous) draw(machine.vdp.frame);
         enqueue(machine.audio.drain());
         animation = requestAnimationFrame(animate);
@@ -170,6 +168,8 @@ function showScreen(state) {
     pause.disabled = idle || stopped;
     reset.disabled = eject.hidden = idle;
     error.hidden = true;
+    progress.update();
+    if (paused) progress.flush();
     if (state === "running") {
         lastTick = performance.now();
         screen.focus({ preventScroll: true });
@@ -179,12 +179,15 @@ function showScreen(state) {
 
 function start(candidate, bytes) {
     // Boot through the first frame before retiring the current cartridge.
-    candidate.bus.io.setSixButton(1, sixButtons());
+    const pad = controllers.forCartridge(candidate.cartridge.header?.product);
+    candidate.bus.io.setSixButton(1, pad.buttons === "6");
+    const battery = progress.prepare(candidate);
     candidate.runFrame();
     candidate.audio.drain();
     machine = candidate;
+    progress.attach(battery);
+    controllers.applyLayout(pad);
     cartridge = bytes;
-    fraction = 0;
     draw(candidate.vdp.frame);
     showScreen("running");
 }
@@ -193,9 +196,9 @@ async function selectROM(file) {
     const token = ++selection;
     const match = file?.name.match(/^(.+)\.(md|bin|smd)$/i);
     if (!match || !file.size) return report("Choose a non-empty .md, .bin or .smd file.");
-    if (file.size > 0x400000 + 512) return report("Choose a linear cartridge up to 4 MiB.");
     unlock();
     try {
+        checkCartridgeSize(file.size);
         const bytes = await file.arrayBuffer();
         if (selection !== token) return;
         const candidate = new Genesis(bytes, { filename: file.name, sampleRate: audio?.sampleRate });
@@ -204,8 +207,11 @@ async function selectROM(file) {
         find("#info-title").title = file.name;
         const { layout, sizeBytes, warnings } = candidate.cartridge;
         const metadata = find("#metadata");
-        metadata.textContent = (layout === "smd" ? "SMD" : match[2].toUpperCase()) + " · " +
-            Math.ceil(sizeBytes / 1024) + " KiB";
+        const format = layout === "smd" ? "SMD" : match[2].toUpperCase();
+        const size = document.createElement("span");
+        size.className = "rom-size";
+        size.textContent = " · " + Math.ceil(sizeBytes / 1024) + " KiB";
+        metadata.replaceChildren(format, size, " · " + candidate.timing.standard);
         metadata.title = warnings.join(" · ");
     } catch (cause) {
         report("Could not load this cartridge. " + cause.message);
@@ -236,8 +242,11 @@ window.addEventListener("drop", event => {
 });
 eject.addEventListener("click", () => {
     selection++;
+    progress.flush();
+    progress.attach();
     showScreen("idle");
     machine = cartridge = undefined;
+    controllers.applyLayout();
     graphics.clearRect(0, 0, display.width, display.height);
     find("#info-title").textContent = "No ROM loaded";
     find("#info-title").removeAttribute("title");
@@ -276,7 +285,10 @@ function setHeld(source, buttons) {
         const name = button.dataset.pad;
         button.classList.toggle("held", active.has(name));
     }
-    for (const cap of keycaps) cap.classList.toggle("held", active.has(keys[cap.dataset.key]));
+    for (const cap of keycaps) {
+        const name = keys[cap.dataset.key];
+        if (name) cap.classList.toggle("held", active.has(name));
+    }
 }
 function releaseAll() {
     inputs.clear();
@@ -349,8 +361,16 @@ window.addEventListener("blur", () => {
     releaseAll();
     document.body.classList.remove("dragging");
 });
+const progress = setupProgress({
+    configuring,
+    restored: candidate => {
+        candidate.bus.io.setSixButton(1, sixButtons());
+        draw(candidate.vdp.frame);
+        showScreen(document.body.dataset.state === "paused" ? "paused" : "running");
+    }
+});
 showScreen("idle");
-setupControllers({
+const controllers = setupControllers({
     preference, remember, suspend, resume: () => showScreen("running"),
     changeType: () => machine?.bus.io.setSixButton(1, sixButtons()),
     setHeld: buttons => {

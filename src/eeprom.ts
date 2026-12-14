@@ -1,3 +1,5 @@
+/** Models Acclaim cartridge wiring and serial EEPROM commands for in-game saves. */
+import type { State } from "./state.js";
 // Acclaim serial cartridge boards. The RA header alone doesn't identify the wiring.
 export function acclaimBoard(product = ""): AcclaimBoard | undefined {
     const serial = product.match(/\bT-\d+\b/)?.[0];
@@ -36,6 +38,13 @@ export class AcclaimBoard {
         else this.chip.drive(bit, this.chip.data);
         return true;
     }
+
+    get battery() { return this.chip.bytes; }
+
+    syncState(s: State): void {
+        this.romSelected = s.flag(this.romSelected);
+        this.chip.syncState(s);
+    }
 }
 
 type Phase = "idle" | "control" | "address" | "write" | "read";
@@ -43,7 +52,7 @@ type Phase = "idle" | "control" | "address" | "write" | "read";
 /** X24C02 / 24C04. Sample on rising edges, change the chip's output on
  * falling edges, including the low period before the ninth (ACK) clock. */
 class SerialMemory {
-    private readonly bytes: Uint8Array;
+    readonly bytes: Uint8Array;
     private readonly pending = new Map<number, number>();
     private phase: Phase = "idle";
     private address = 0;
@@ -114,5 +123,23 @@ class SerialMemory {
             this.bits = this.shift = 0;
         }
         this.released = this.phase === "read" ? (this.bytes[this.address] >> (7 - this.bits)) & 1 : 1;
+    }
+
+    syncState(s: State): void {
+        s.block(this.bytes);
+        this.address = s.number(this.address);
+        this.bits = s.number(this.bits);
+        this.shift = s.number(this.shift);
+        this.released = s.number(this.released);
+        this.clock = s.number(this.clock);
+        this.data = s.number(this.data);
+        this.phase = s.choice(this.phase, ["idle", "control", "address", "write", "read"]);
+        const entries = [...this.pending];
+        const count = s.int(entries.length, this.pageSize);
+        for (let i = 0; i < count; i++) {
+            const address = s.int(entries[i]?.[0] ?? 0, this.bytes.length - 1);
+            const value = s.int(entries[i]?.[1] ?? 0, 255);
+            if (s.loading) this.pending.set(address, value);
+        }
     }
 }

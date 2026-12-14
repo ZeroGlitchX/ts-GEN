@@ -1,3 +1,4 @@
+/** Maps browser controller inputs to Genesis controls and manages per-device button layouts. */
 import type { Button } from "./io.js";
 
 // Only the browser adapter depends on navigator. Keep input mapping testable in Node.
@@ -11,6 +12,13 @@ export interface GamepadState {
 
 export const controls: Button[] = ["up", "down", "left", "right", "a", "b", "c", "start", "x", "y", "z", "mode"];
 export type Bindings = Record<Button, string[]>;
+
+// Forgotten Worlds interprets the six-button handshake as input after its intro.
+// Match the normalized Sega product field, regardless of filename or container.
+export function padLayout(product: string | undefined, preferred: string) {
+    const temporary = /\b00004016\b/.test(product ?? "");
+    return { buttons: temporary || preferred === "3" ? "3" : "6", temporary };
+}
 
 export function profileId(pad: GamepadState): string {
     // Browser slot numbers can change after reconnection.

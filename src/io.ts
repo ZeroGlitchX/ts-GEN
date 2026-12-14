@@ -1,8 +1,9 @@
+/** Emulates the console version register, controller handshakes and serial port latches. */
+import type { State } from "./state.js";
+import { NTSC, type Timing } from "./region.js";
+
 export type Button = "up" | "down" | "left" | "right" | "a" | "b" | "c" | "start" | "x" | "y" | "z" | "mode";
 export type Pad = Partial<Record<Button, boolean>>;
-
-// The pad returns to the initial bank after about 1.5 ms without a rising TH edge.
-const TH_TIMEOUT = Math.ceil(53_693_175 * 0.0015);
 
 /** Parallel ports. Data bit 7 is latched, bits 6..0 have individual directions. */
 export class IO {
@@ -16,6 +17,12 @@ export class IO {
     private readonly extended = [false, false];
     private readonly pulses = [0, 0];
     private readonly expires = [0, 0];
+
+    private readonly timeout: number;
+    constructor(private readonly timing: Timing = NTSC) {
+        // The pad resets after about 1.5 ms without a rising TH edge.
+        this.timeout = Math.ceil(timing.masterHz * 0.0015);
+    }
 
     setSixButton(port: 1 | 2, enabled: boolean): void {
         const index = port - 1;
@@ -38,7 +45,7 @@ export class IO {
     }
 
     read(reg: number, tick = 0): number {
-        if (!reg) return 0xa0; // Overseas NTSC, no CD, revision 0
+        if (!reg) return this.timing.standard === "PAL" ? 0xe0 : 0xa0; // Overseas, no CD, revision 0
         if (reg >= 7) return this.serial[reg - 7];
         if (reg >= 4) return this.direction[reg - 4];
         const index = reg - 1;
@@ -77,9 +84,28 @@ export class IO {
                 !(this.data[index] & 64) && (value & 64)) {
                 const count = tick >= this.expires[index] ? 0 : this.pulses[index];
                 this.pulses[index] = Math.min(count + 1, 4);
-                this.expires[index] = tick + TH_TIMEOUT;
+                this.expires[index] = tick + this.timeout;
             }
             this.data[index] = value;
+        }
+    }
+
+    syncState(s: State): void {
+        s.block(this.data);
+        s.block(this.direction);
+        s.block(this.serial);
+        const keys: Button[] = ["up", "down", "left", "right", "a", "b", "c", "start", "x", "y", "z", "mode"];
+        for (let i = 0; i < 3; i++) {
+            const pad = this.pads[i];
+            if (s.flag(!!pad)) {
+                const held: Pad = {};
+                for (const key of keys) if (s.flag(!!pad?.[key])) held[key] = true;
+                if (s.loading) this.pads[i] = held;
+            } else if (s.loading) this.pads[i] = null;
+            if (i === 2) break;
+            this.extended[i] = s.flag(this.extended[i]);
+            this.pulses[i] = s.int(this.pulses[i]);
+            this.expires[i] = s.int(this.expires[i]);
         }
     }
 }
