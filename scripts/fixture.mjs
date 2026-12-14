@@ -28,3 +28,45 @@ export function interleave(rom) {
     }
     return smd;
 }
+
+// Original two-processor diagnostic. The routine is uploaded entirely through bus writes.
+export function handoffCartridge() {
+    const rom = testCartridge(65536);
+    const view = new DataView(rom.buffer);
+    rom[0x8123] = 0xa5;
+    const bankWrite = [0x32, 0x00, 0x60]; // LD ($6000),A
+    const routine = [
+        0x3e, 0x5a, 0x32, 0xfc, 0x1f, // local signature
+        0x3e, 0x01, ...bankWrite, 0xaf, // first serial bit, XOR A
+        ...Array(8).fill(bankWrite).flat(),
+        0x3a, 0x23, 0x81, 0x32, 0xfe, 0x1f, // copy banked byte
+        0x3e, 0x01, 0x32, 0xff, 0x1f, 0x76 // ready, HALT
+    ];
+    let at = 0x200;
+    function emit(...words) {
+        for (const word of words) { view.setUint16(at, word); at += 2; }
+    }
+    const request = value => emit(0x33fc, value, 0xa1, 0x1100);
+    const reset = value => emit(0x33fc, value, 0xa1, 0x1200);
+    const wait = () => emit(0x0839, 0, 0xa1, 0x1100, 0x66f6); // BTST #0,BUSREQ / BNE
+    reset(0);
+    request(0x100);
+    reset(0x100);
+    wait();
+    routine.forEach((value, i) => emit(0x13fc, value, 0xa0, i));
+    reset(0);
+    emit(...Array(50).fill(0x4e71));
+    reset(0x100);
+    request(0);
+    emit(...Array(150).fill(0x4e71));
+    request(0x100);
+    wait();
+    for (const offset of [0x1ffc, 0x1ffe, 0x1fff]) {
+        emit(0x13f9, 0xa0, offset, 0xff, offset); // MOVE.B sound RAM to work RAM
+    }
+    emit(0x4e72, 0x2700); // STOP
+    let sum = 0;
+    for (let i = 0x200; i < rom.length; i += 2) sum += view.getUint16(i);
+    view.setUint16(0x18e, sum);
+    return rom;
+}

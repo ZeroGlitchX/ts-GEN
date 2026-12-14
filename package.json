@@ -6,6 +6,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test tests/*.test.mjs",
+    "handoff": "npm run build && node scripts/handoff.mjs",
+    "test:m68k": "npm run build && node tests/m68k-vectors.mjs",
+    "test:z80": "npm run build && node tests/z80-vectors.mjs",
     "trace": "npm run build && node scripts/trace.mjs",
     "inspect": "npm run build && node scripts/inspect.mjs"
   },

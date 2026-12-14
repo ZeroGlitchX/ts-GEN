@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Technical design](TECHNICAL.md) · [Hardware references](TECHNICAL.md#hardware-references)
 
-**Current milestone** — Milestone 1 is complete. The [first program](TECHNICAL.md#first-cpu-test) runs in Node and the [browser preview](../index.html) remains independent. Milestone 2 expands the 68000, introduces the Z80 and proves that the processors can exchange data.
+**Current milestone** — Milestone 2 is complete. Both processors run in Node. The [browser preview](../index.html) remains independent. Milestone 3 will draw the first native video frame through Mode 5 VDP ports.
 
 ## First playable target
 
@@ -33,11 +33,13 @@ Use the same progression as ts-SMS. Preserve the console design, prove the small
 
 ### 2. Run both processors
 
-- [ ] Complete original MC68000 addressing modes, arithmetic, flags, prefetch, privilege checks, exceptions, interrupts, STOP and RTE. Compare each instruction group to [external CPU vectors](TECHNICAL.md#independent-checks).
-- [ ] Evaluate the ts-SMS Z80 and flag tests against the Genesis bus. Add the 8 KiB sound RAM, bank register, reset, bus request and acknowledgement. Schedule both processors on the [master clock](TECHNICAL.md#processor-and-time).
-- [ ] Implement version and controller registers. Test active-low three-button reads, both ports and a disconnected pad with generated input.
+- [x] Complete original MC68000 addressing modes, arithmetic, flags, prefetch, privilege checks, exceptions, interrupts, STOP and RTE. Compare each instruction group to [external CPU vectors](TECHNICAL.md#independent-checks).
+- [x] Evaluate the ts-SMS Z80 and flag tests against the Genesis bus. Add the 8 KiB sound RAM, bank register, reset, bus request and acknowledgement. Schedule both processors on the [master clock](TECHNICAL.md#processor-and-time).
+- [x] Implement version and controller registers. Test active-low three-button reads, both ports and a disconnected pad with generated input.
 
-**Exit check** — A 68000 program uploads a Z80 routine, releases it and reads back a signature after regaining the bus. The routine must fetch a second signature through the bank window. Repeat with different step sizes, compare timestamps and report CPU vectors passed, failed and skipped separately.
+**Exit check** — `npm run handoff` boots a generated 64 KiB cartridge. The 68000 uploads the Z80 routine and releases the bus at tick 8,988. The Z80 writes `$5A`, fetches `$A5` through the bank window, writes ready flag `$01` and halts. The 68000 requests the bus at 13,328, waits 10 ticks for the grant and copies all three bytes to work RAM. A single frame budget, scanline slices, irregular slices and single ticks produced identical results and event times. Replaying the sound subsystem after bank write four reproduced the remaining events and state.
+
+**Verification** — 41 local tests passed. Both ports were checked with all 256 button combinations in both TH phases and with no pad attached. The [processor vector results](TECHNICAL.md#processor-vector-results) cover 317,500 MC68000 and 1,604,000 Z80 cases with zero failed and zero skipped on each CPU. Arbitration currently uses Z80 instruction boundaries. Exact electrical timing and contention with the VDP remain open.
 
 ### 3. Render the first native frame
 

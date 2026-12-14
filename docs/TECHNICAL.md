@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Implementation plan](PLAN.md) · [First CPU test](#first-cpu-test)
 
-**Status** — Milestone 1 implements cartridge loading, part of the 68000 bus, direct reset and two instruction forms in Node. The browser remains a separate preview. The later device descriptions and timing targets guide future work.
+**Status** — Milestone 2 runs the MC68000, Z80, cartridge, memory and three-button controller ports in Node. The browser remains a separate preview. The VDP, audio chips, persistent saves and browser integration are planned.
 
 ## What exists today
 
@@ -12,8 +12,11 @@
 | --- | --- |
 | [cartridge.ts](../src/cartridge.ts) | Owns the normalized payload, header, reset checks, warnings and SHA-256 identity. Extra memory is metadata only. |
 | [bus.ts](../src/bus.ts) | Big-endian byte and word access, paired reads, 24-bit addresses, linear ROM and mirrored work RAM. Misaligned words, ROM writes and unmapped devices stop with diagnostics. |
-| [m68k.ts](../src/m68k.ts) | Loads A7 and PC through four bus reads. Implements `MOVE.W #imm,(absolute).L` and `BRA.S` with nonzero byte displacement. Other instructions stop at the faulting PC. |
-| [genesis.ts](../src/genesis.ts) | Builds a candidate machine before replacing the active one and converts CPU clocks to master ticks. |
+| [m68k.ts](../src/m68k.ts), [m68kTiming.ts](../src/m68kTiming.ts) | Original 68000 instruction families, addressing, flags, prefetch, user and supervisor stacks, exceptions and autovectored interrupts. |
+| [z80.ts](../src/z80.ts), [z80Flags.ts](../src/z80Flags.ts) | Z80 instruction execution and flag behavior adapted from ts-SMS. |
+| [soundBus.ts](../src/soundBus.ts) | Sound RAM, reset, arbitration, serial bank, cartridge reads, work RAM writes and sound subsystem snapshots. |
+| [io.ts](../src/io.ts) | Overseas NTSC version register, data latches, pin direction and two configurable three-button ports. |
+| [genesis.ts](../src/genesis.ts) | Candidate machine replacement, instruction stepping and master tick budgets. |
 
 After `npm run build`, a Node caller can use the core directly.
 
@@ -27,7 +30,7 @@ machine.step();
 console.log(machine.cpu.pc, machine.bus.peek16(0xe00000), machine.masterTicks);
 ```
 
-Each successful bus transaction reports its kind, width, physical address and value. Instruction events follow their accesses and include the starting PC, opcode, next PC, instruction cost and cumulative CPU clocks. Debugger peeks are silent. Timing is per instruction. Prefetch, individual bus phases, external waits and vector 3 exception dispatch remain open. Faults stay latched until reset or cartridge replacement.
+Each successful bus transaction reports its kind, width, physical address and value. Instruction events follow their accesses and include the starting PC, opcode, next PC, instruction cost and cumulative CPU clocks. Debugger peeks are silent. The CPU keeps two prefetched words. The PC between instructions points to the first word. A speculative fetch exactly past the final ROM word reads `$FFFF`. An odd word access from the CPU raises vector 3. A device can raise `BusError` for vector 2. Host diagnostics such as an unmapped VDP read stay latched until reset or cartridge replacement.
 
 ## Hardware references
 
@@ -60,6 +63,26 @@ The chip manuals cover details that the console programmer’s guide assumes.
 
 Use documented behavior as the starting point. When sources disagree, reduce the question to one observable event on the target board. Save the result, board revision, inputs and measurement method. Treat unresolved cases as provisional. Keep reference implementations and test collections separate from the shipped app.
 
+### Processor vector results
+
+The optional runners read external data from the `v1` directory of each pinned checkout. They verify a SHA-256 digest over the sorted input names and contents and report results per group. The data stays outside the build. `npm test` uses local fixtures only.
+
+| Processor and revision | Groups | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: | ---: |
+| [MC68000 · 64b2531](https://github.com/SingleStepTests/m68000/tree/64b253116a3de04aaac4346c43680960dc9b67e5) | 127 files | 317,500 | 0 | 0 |
+| [Z80 · ebe1875](https://github.com/SingleStepTests/z80/tree/ebe1875d48f374bcfd4b505d8eb8ee751568b5f7) | 7 prefix groups, 1,604 files | 1,604,000 | 0 | 0 |
+
+Download the linked revisions or use existing checkouts. The default roots are `.cache/m68000` and `.cache/z80`. With other locations, point each variable at the directory containing `v1`.
+
+```sh
+M68K_TESTS=/path/to/m68000 npm run test:m68k
+Z80_TESTS=/path/to/z80 npm run test:z80
+```
+
+The [68000 runner](../tests/m68k-vectors.mjs) checks registers, USP, SSP, SR, PC, both prefetch words, memory, total clocks and the order, addresses, lanes and values of completed transfers. It translates the reference prefetch address to the instruction PC. Address-error attempts have no committed transfer and are checked through the resulting exception frame. Individual bus phase lengths and function-code pins remain unverified. The [upstream notes](https://github.com/SingleStepTests/m68000/blob/64b253116a3de04aaac4346c43680960dc9b67e5/README.md) flag TAS timing and TRAPV generation. Both groups ran and passed against that data. Hardware confirmation remains open.
+
+The [Z80 runner](../tests/z80-vectors.mjs) checks registers, flags, RAM, T-states and memory and port transactions. Both external suites isolate the processor on a test bus. [Z80 integration tests](../tests/z80.test.mjs) exercise flags, interrupt entry, refresh and block transfers through the Genesis RAM map.
+
 ## Machine design
 
 Use an early US Genesis Model 1 profile with an original 68000, Z80, Mode 5 VDP, discrete YM2612 and Sega’s SN76489-family PSG. Choose NTSC, export I/O, direct cartridge reset without TMSS and a three-button pad on port 1. Leave port 2 disconnected until configured. This combination exercises the base console without requiring a firmware dump.
@@ -90,7 +113,7 @@ Browser host ── input, canvas, audio queue, storage
 
 The core takes bytes, a hardware profile and timestamped input. It returns native pixels, audio and optional trace events. Node and the browser must use the same core. Keep file access, DOM APIs, wall time and storage in the host. Provide a side-effect-free debugger peek so inspecting the VDP cannot consume a read or clear a flag.
 
-**What carries over from ts-SMS** — Evaluate `z80.ts`, `z80Flags.ts` and their tests with a Genesis bus adapter. The current SMS PSG combines tone generation with SMS timing and optional YM2413 audio. Isolate the tone and noise logic and verify it independently. The Genesis needs a new YM2612, a new Mode 5 video path, a different cartridge bus and a 68000. Keep the new repo buildable without a sibling checkout.
+**What carries over from ts-SMS** — The Z80 core, flags and processor tests now use a Genesis bus adapter. The current SMS PSG combines tone generation with SMS timing and optional YM2413 audio. Isolate the tone and noise logic and verify it independently. The Genesis still needs a YM2612 and a Mode 5 video path. Keep the new repo buildable without a sibling checkout.
 
 ## Cartridge loading
 
@@ -143,7 +166,7 @@ Offset   Bytes                     Purpose
 2. Step the MOVE. It must write one word to `$FF0000`, leaving bytes `$12` and `$34` at `$FF0000` and `$FF0001`. Read `$1234` back through `$E00000`. The next instruction starts at `$208`.
 3. Step the branch once. The signed displacement `$FE` is −2 from `$20A`. The next instruction address remains `$208`, with no second write. Stop after these two instructions.
 
-[Motorola’s timing tables](https://www.nxp.com/docs/en/reference-manual/MC68000UM.pdf#page=118) 8-2 and 8-9 give 20 and 10 CPU clocks respectively. The test budget is **30 clocks, or 210 master ticks**, excluding reset, initial prefetch setup and external waits. Repeat with an odd destination and verify a vector 3 address error and unchanged RAM once exception handling is available.
+[Motorola’s timing tables](https://www.nxp.com/docs/en/reference-manual/MC68000UM.pdf#page=118) 8-2 and 8-9 give 20 and 10 CPU clocks respectively. The test budget is **30 clocks, or 210 master ticks**, excluding reset, initial prefetch setup and external waits. The odd-destination case checks the vector 3 frame and verifies the destination stays unchanged.
 
 ## Processor and time
 
@@ -157,7 +180,9 @@ Use one integer master clock. The initial values below follow the [Genesis Plus 
 | Standard scanline | 3,420 ticks, 228 Z80 T-states and a fractional 68000 budget |
 | Frame | 262 lines, 896,040 ticks, approximately 59.92274 Hz |
 
-Advance each device to the timestamp of an observable access. Keep divider remainders across lines and frames. A DMA bus hold can delay the 68000 while the beam and sound continue. Model bus request, grant, transfer completion and interrupt sampling as separate events. Record how events at the same tick are ordered. Test one whole frame against the same interval sliced at arbitrary ticks, including the middle of a transfer.
+`Genesis.step()` runs one 68000 instruction, exception entry or stopped interval. `Genesis.runTicks(n)` accumulates a master tick deadline, finishing any instruction already started and charging the overshoot against the next slice. Calling `step()` explicitly starts a fresh budget at the resulting boundary. Shared accesses and instruction ends synchronize the sound bus. A Z80 instruction starts only if its scheduled tick precedes the synchronization time. A same-tick 68000 line change therefore precedes a new Z80 instruction. An outstanding request takes effect when the current Z80 instruction ends.
+
+This is an instruction-level model. Z80 effects are applied when its instruction starts. Electrical BUSACK latency, cross-bus wait states, exact divider phase after reset, open-bus values and future DMA stalls still need measurement.
 
 On the 68000, preserve X separately from C, distinct user and supervisor stacks, the interrupt mask, pending interrupts and prefetch state. Cover the original addressing modes, PC-relative displacements, MOVEM ordering, read-modify-write operations and variable multiply/divide timings. Exercise privilege, illegal instruction, divide-by-zero, address error, STOP wake and RTE paths. An unimplemented legal instruction must be distinguishable from an illegal opcode.
 
@@ -175,7 +200,9 @@ Use Sega’s system I/O section with [Plutiedev’s Z80 startup sequence](https:
 
 For each bank write, compute `bank = (bank >>> 1) | ((data & 1) << 8)`. Nine writes, least significant bit first, select address bits A15–A23. Resolve a window access to `(bank << 15) | (address & 0x7fff)`. Use [Z80-specific decoding](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/memz80.c#L115-L218) so reads and writes can have different permissions.
 
-**Handoff test** — Generate a 64 KiB cartridge with `$A5` at offset `$8123`. The uploaded Z80 program writes one followed by eight zeroes to the bank register, reads `$8123` and stores the result at `$1FFE`. Write a ready flag last and halt. After reacquiring the bus, the 68000 should see `$A5` at `$A01FFE`. Log grants and stalls. A snapshot taken after the fourth bank write must reproduce the same result.
+**[Handoff test](../tests/sound.test.mjs)** — Run `npm run handoff` to see the event timeline. Generate a 64 KiB cartridge with `$A5` at offset `$8123`. The uploaded Z80 program writes one followed by eight zeroes to the bank register, reads `$8123` and stores the result at `$1FFE`. Write a ready flag last and halt. After reacquiring the bus, the 68000 should see `$A5` at `$A01FFE`. The [fixture](../scripts/fixture.mjs) also stores `$5A` at `$1FFC` and `$01` at `$1FFF`. The 68000 copies these three bytes to the corresponding offsets of `$FF0000`. The test restores sound RAM, CPU state, timing, bank and line state after the fourth bank write and replays the same bus request. This snapshot covers the sound subsystem only.
+
+Without a grant the main CPU reads `$FF` from the sound window and writes have no effect. Unimplemented sound and video ports on the Z80 side also read `$FF` and ignore writes. Banked work RAM is write-only in this model. These cases need hardware comparison as the device map expands.
 
 ## Video
 
@@ -203,7 +230,7 @@ Configure TH as an output with bit 6 of the control register. Combine driven out
 | High | C | B | Right | Left | Down | Up | `$3F` |
 | Low | Start | A | 0 | 0 | Down | Up | `$33` |
 
-Hold Right and A together. Expect `$37` high and `$23` low after masking by `$3F`. Test both ports independently. The six-button profile must count TH transitions in emulated time, identify the extended pad, expose Mode / X / Y / Z and return to the normal phase after timeout.
+Use `machine.bus.io.setPad(1, { right: true, a: true })` or pass `null` to disconnect. Port 1 starts connected and port 2 starts disconnected. Hold Right and A together. Expect `$37` high and `$23` low after masking by `$3F`. Test both ports independently. The six-button profile must count TH transitions in emulated time, identify the extended pad, expose Mode / X / Y / Z and return to the normal phase after timeout.
 
 Host Pause suspends emulated time. Start is a pad input. Reset acts on the machine. Eject flushes pending battery data, stops playback and returns to standby. Route physical keys, gamepads and pointers through one held-button state. Releasing one source must leave another held source active.
 

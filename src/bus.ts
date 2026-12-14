@@ -1,3 +1,6 @@
+import { IO } from "./io.js";
+import { SoundBus, type SoundEvent } from "./soundBus.js";
+
 const ADDRESS_MASK = 0xffffff;
 const RAM_BASE = 0xe00000;
 
@@ -17,26 +20,48 @@ function aligned(address: number) {
     if (address & 1) throw new Error(`Address error at ${hex(address, 6)} (odd word access)`);
 }
 
-/** Base cartridge and work RAM. Fail explicitly on devices we cannot yet model. */
+/** 24-bit external address bus. Debug peeks do not advance time. */
 export class MainBus {
     private readonly ram = new Uint8Array(0x10000);
 
-    constructor(private readonly rom: Uint8Array, private readonly trace?: (event: BusAccess) => void) {}
+    readonly io = new IO();
+    readonly sound: SoundBus;
+
+    constructor(private readonly rom: Uint8Array, private readonly trace?: (event: BusAccess) => void,
+        private readonly now: () => number = () => 0, soundTrace?: (event: SoundEvent) => void) {
+        this.sound = new SoundBus(rom, this.ram, soundTrace);
+    }
+
+    resetDevices(): void {
+        this.io.reset();
+        this.sound.reset(true, this.now());
+        this.sound.request(false, this.now());
+    }
+
+    private sync(address: number): void {
+        if (address >= 0xa00000) this.sound.sync(this.now());
+    }
 
     peek8(address: number): number {
         address &= ADDRESS_MASK;
         if (address < this.rom.length) return this.rom[address];
         if (address >= RAM_BASE) return this.ram[address & 0xffff];
+        if ((address >>> 16) === 0xa0) return this.sound.mainRead(address & 0xffff);
+        if (address >= 0xa10000 && address <= 0xa1000d) return this.io.read((address & 15) >>> 1);
+        if (address === 0xa11100) return this.sound.hasBus ? 0 : 1;
+        if (address === 0xa11101) return 0;
         throw new Error(`Unmapped read at ${hex(address, 6)}`);
     }
 
     peek16(address: number): number {
         aligned(address & ADDRESS_MASK);
+        if (((address & ADDRESS_MASK) >>> 16) === 0xa0) return this.peek8(address) * 257;
         return (this.peek8(address) << 8) | this.peek8(address + 1);
     }
 
     read8(address: number): number {
         address &= ADDRESS_MASK;
+        this.sync(address);
         const value = this.peek8(address);
         this.trace?.({ type: "bus", access: "read", width: 8, address, value });
         return value;
@@ -44,7 +69,9 @@ export class MainBus {
 
     read16(address: number, access: "vector" | "fetch" | "read" = "read"): number {
         address &= ADDRESS_MASK;
-        const value = this.peek16(address);
+        this.sync(address);
+        // A branch at the last ROM word can discard a speculative fetch past the chip.
+        const value = access === "fetch" && address === this.rom.length ? 0xffff : this.peek16(address);
         this.trace?.({ type: "bus", access, width: 16, address, value });
         return value;
     }
@@ -53,26 +80,40 @@ export class MainBus {
         return this.read16(address, access) * 0x10000 + this.read16(address + 2, access);
     }
 
-    private ramOffset(address: number): number {
+    private invalidWrite(address: number): never {
         if (address < this.rom.length) throw new Error(`Write to read-only ROM at ${hex(address, 6)}`);
-        if (address < RAM_BASE) throw new Error(`Unmapped write at ${hex(address, 6)}`);
-        return address & 0xffff;
+        throw new Error(`Unmapped write at ${hex(address, 6)}`);
+    }
+
+    private deviceWrite(address: number, value: number, word: boolean): void {
+        const high = word ? value >>> 8 : value;
+        if ((address >>> 16) === 0xa0) this.sound.mainWrite(address & 0xffff, high, this.now());
+        else if (address >= 0xa10000 && address <= 0xa1000d) {
+            if (word || (address & 1)) this.io.write((address & 15) >>> 1, value & 255);
+        } else if (address === 0xa11100) this.sound.request(!!(high & 1), this.now());
+        else if (address === 0xa11200) this.sound.reset(!(high & 1), this.now());
+        else if (address !== 0xa11101 && address !== 0xa11201) this.invalidWrite(address);
     }
 
     write8(address: number, value: number): void {
         address &= ADDRESS_MASK;
         value &= 0xff;
-        this.ram[this.ramOffset(address)] = value;
+        this.sync(address);
+        if (address >= RAM_BASE) this.ram[address & 0xffff] = value;
+        else this.deviceWrite(address, value, false);
         this.trace?.({ type: "bus", access: "write", width: 8, address, value });
     }
 
     write16(address: number, value: number): void {
         address &= ADDRESS_MASK;
         aligned(address);
-        const offset = this.ramOffset(address);
+        this.sync(address);
         value &= 0xffff;
-        this.ram[offset] = value >>> 8;
-        this.ram[offset + 1] = value & 0xff;
+        if (address >= RAM_BASE) {
+            const offset = address & 0xffff;
+            this.ram[offset] = value >>> 8;
+            this.ram[offset + 1] = value & 0xff;
+        } else this.deviceWrite(address, value, true);
         this.trace?.({ type: "bus", access: "write", width: 16, address, value });
     }
 }

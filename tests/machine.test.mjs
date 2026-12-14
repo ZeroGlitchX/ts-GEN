@@ -32,9 +32,10 @@ for (const layout of ["raw", "smd"]) {
             word("vector", 4, 0), word("vector", 6, 0x200),
             word("fetch", 0x200, 0x33fc), word("fetch", 0x202, 0x1234),
             word("fetch", 0x204, 0xff), word("fetch", 0x206, 0),
-            word("write", 0xff0000, 0x1234),
+            word("fetch", 0x208, 0x60fe), word("write", 0xff0000, 0x1234),
+            word("fetch", 0x20a, 0),
             { type: "instruction", pc: 0x200, opcode: 0x33fc, nextPC: 0x208, clocks: 20, elapsed: 20 },
-            word("fetch", 0x208, 0x60fe),
+            word("fetch", 0x208, 0x60fe), word("fetch", 0x20a, 0),
             { type: "instruction", pc: 0x208, opcode: 0x60fe, nextPC: 0x208, clocks: 10, elapsed: 30 }
         ]);
     });
@@ -68,7 +69,7 @@ test("misaligned, read-only and unmapped accesses stop before modifying RAM or R
     assert.throws(() => bus.write8(0, 1), /read-only/);
     assert.throws(() => bus.write16(0x200, 1), /read-only/);
     assert.throws(() => bus.write16(0xc00000, 1), /Unmapped write/);
-    assert.throws(() => bus.read8(0xa10001), /Unmapped read/);
+    assert.throws(() => bus.read8(0xc00004), /Unmapped read/);
     assert.equal(bus.peek16(0xfffffe), 0xcafe);
     assert.equal(bus.peek16(0x200), 0x33fc);
     assert.equal(bus.peek16(0), 0xff);
@@ -100,34 +101,48 @@ test("BRA.S uses a signed byte relative to the following word", () => {
     }
 });
 
-test("unsupported opcodes stop at the faulting PC with a stable diagnostic until reset", () => {
-    for (const opcode of [0x4e71, 0x6000]) {
-        const rom = testCartridge();
-        new DataView(rom.buffer).setUint16(0x208, opcode);
-        const machine = new Genesis(rom);
-        machine.step();
-        assert.throws(() => machine.step(), /68000 at \$000208, opcode \$(4E71|6000), clock 20: Unimplemented/);
-        const fault = machine.cpu.fault;
-        assert.throws(() => machine.step(), error => error === fault);
-        assert.equal(machine.cpu.pc, 0x208);
-        assert.equal(machine.cpu.clocks, 20);
-        machine.cpu.reset();
-        assert.equal(machine.cpu.pc, 0x200);
-        assert.equal(machine.cpu.fault, null);
-        assert.equal(machine.cpu.clocks, 0);
-        assert.equal(machine.bus.peek16(0xff0000), 0x1234);
-    }
+
+test("NOP and BRA.W use the two-word prefetch queue", () => {
+    const rom = testCartridge();
+    rom.set([0x4e, 0x71, 0x60, 0x00, 0xff, 0xfc], 0x200);
+    const machine = new Genesis(rom);
+    assert.equal(machine.step(), 4);
+    assert.deepEqual([...machine.cpu.prefetch], [0x6000, 0xfffc]);
+    assert.equal(machine.step(), 10);
+    assert.equal(machine.cpu.pc, 0x200);
 });
 
-test("odd destinations and odd branch targets produce diagnostics without retiring instructions", () => {
-    for (const bytes of [[0x33,0xfc,0xab,0xcd,0x00,0xff,0x00,0x01], [0x60,0xff]]) {
+test("unmapped device faults stay latched until reset", () => {
+    const rom = testCartridge();
+    rom.set([0x30, 0x39, 0, 0xc0, 0, 4], 0x208);
+    const machine = new Genesis(rom);
+    machine.step();
+    assert.throws(() => machine.step(), /68000 at \$000208, opcode \$3039, clock 20: Unmapped read/);
+    const fault = machine.cpu.fault;
+    assert.throws(() => machine.step(), error => error === fault);
+    machine.cpu.reset();
+    assert.equal(machine.cpu.pc, 0x200);
+    assert.equal(machine.cpu.fault, null);
+    assert.equal(machine.cpu.clocks, 0);
+    assert.equal(machine.bus.peek16(0xff0000), 0x1234);
+});
+
+test("odd destinations and branch targets enter vector 3 without touching the destination", () => {
+    for (const [bytes, address, status] of [
+        [[0x33,0xfc,0xab,0xcd,0x00,0xff,0x00,0x01], 0xff0001, 0x33e5],
+        [[0x60,0xff], 0x201, 0x60f6]
+    ]) {
         const rom = testCartridge();
         rom.set(bytes, 0x200);
+        new DataView(rom.buffer).setUint32(12, 0x300);
         const machine = new Genesis(rom);
-        assert.throws(() => machine.step(), /Address error/);
-        assert.equal(machine.cpu.pc, 0x200);
-        assert.equal(machine.cpu.clocks, 0);
-        assert.equal(machine.bus.peek16(0xff0000), 0);
-        assert.equal(machine.bus.peek16(0xff0002), 0);
+        machine.step();
+        const { cpu, bus } = machine;
+        assert.equal(cpu.pc, 0x300);
+        assert.equal(cpu.ssp, 0xfffffc - 14);
+        assert.equal(bus.peek16(cpu.ssp), status);
+        assert.equal(bus.read32(cpu.ssp + 2), address);
+        assert.equal(bus.peek16(cpu.ssp + 6), bus.peek16(0x200));
+        assert.equal(bus.read32(0xff0000), 0);
     }
 });

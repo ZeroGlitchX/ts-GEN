@@ -2,9 +2,9 @@
 
 A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and an offline browser preview. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
 
-**Milestone 1 · First 68000 program.** The Node core boots a generated cartridge, writes a word to work RAM and branches back to itself. Only those two instruction forms are implemented. Open [index.html](index.html) for the interactive console preview. It still works without a build and does not run games.
+**Milestone 2 · Both processors run.** The 68000 boots a generated cartridge, uploads a Z80 program and reads its results back through the sound bus. The core also emulates two three-button controller ports. [The console preview](index.html) still opens without a build. Video, sound synthesis and browser gameplay are ahead.
 
-## Run the first cartridge
+## Run the diagnostics
 
 Use Node.js 22 and npm in the project directory.
 
@@ -13,9 +13,16 @@ npm ci
 npm run typecheck
 npm test
 npm run trace
+npm run handoff
 ```
 
-The tests and trace generate their own [16 KiB cartridge](scripts/fixture.mjs). The trace runs both raw and interleaved copies. Each should have the same SHA-256 digest and leave `$1234` at `$FF0000` and its mirror `$E00000`. The next instruction address should be `$000208` after **30 CPU clocks** (210 master ticks), excluding reset and waits. [See the instruction bytes and timing](docs/TECHNICAL.md#first-cpu-test).
+Both programs [generate their cartridges in memory](scripts/fixture.mjs). No game files are required.
+
+**`npm run handoff`** prints the Z80 bus timeline. Look for `$5A $A5 $01` at the end. The first byte comes from the Z80 routine, the second from cartridge address `$8123` through the bank window, and the last tells the 68000 the routine finished. The [handoff tests](tests/sound.test.mjs) repeat this exchange with different time slices and replay it from a partially loaded bank register.
+
+**`npm run trace`** runs the first 16 KiB cartridge in both raw and interleaved form. Each should have the same SHA-256 digest and leave `$1234` at `$FF0000` and its mirror `$E00000`. The next instruction address should be `$000208` after **30 CPU clocks** (210 master ticks), excluding reset and waits. [See the instruction bytes and timing](docs/TECHNICAL.md#first-cpu-test).
+
+The [optional processor suites](docs/TECHNICAL.md#processor-vector-results) passed all 317,500 MC68000 cases and 1,604,000 Z80 cases at the pinned revisions. The next milestone is [the first native video frame](docs/PLAN.md#3-render-the-first-native-frame).
 
 ## Try the preview
 
@@ -53,7 +60,7 @@ The graphite case, red power lamp and companion panel carry forward the ts-NES, 
 
 ## Local cartridges
 
-Keep game files in `roms/`. For an optional local check, run `npm run inspect` or `npm run inspect -- /path/to/roms`. This reads headers, computes normalized hashes and loads the 68000 reset vectors. It stops before the first instruction. The loader detects raw and interleaved data from the bytes of `.md`, `.bin` and `.smd` files. Equivalent layouts share a cartridge identity.
+Keep game files in `roms/`. For an optional local check, run `npm run inspect` or `npm run inspect -- /path/to/roms`. This reads headers, computes normalized hashes and loads the 68000 reset vectors and initial prefetch words. It stops before the first instruction. The loader detects raw and interleaved data from the bytes of `.md`, `.bin` and `.smd` files. Equivalent layouts share a cartridge identity.
 
 Git ignores local cartridges, firmware, saves, states, traces and builds. Since `.md` also names a ROM format, put new Markdown guides under `docs/`. Keep private files out of examples and releases.
 
