@@ -7,7 +7,7 @@
     <title>ts-GEN · Sega Genesis / Mega Drive</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='5' fill='%23212328'/%3E%3Cpath fill='%231963ce' d='M5 5h22v14H5z'/%3E%3Cpath fill='%23ff3845' d='M7 15L25 7l-7 10-4-4z'/%3E%3Cpath stroke='white' stroke-width='2' d='M5 25h8m-4-4v8m10-3h2m1-1h2m1-1h2'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="styles.css">
-    <script defer src="mock.js"></script>
+    <script defer src="dist/app.js"></script>
 </head>
 <body>
     <main class="station">
@@ -21,6 +21,7 @@
             <div class="bezel">
                 <div class="screen" data-display="pixel" tabindex="-1" role="group" aria-label="Genesis display">
                     <img src="assets/standby.png" width="320" height="224" alt="Pixel art of a red starfighter climbing above the blue curve of a planet at sunrise" draggable="false">
+                    <canvas width="320" height="224" aria-label="Genesis video output" hidden></canvas>
                     <button id="open-screen" aria-label="Choose a Genesis ROM">
                         <span id="prompt">Insert cartridge</span>
                         <span id="hint">Click or drop a .md, .bin or .smd file</span>
@@ -65,9 +66,15 @@
                     </div>
                 </div>
                 <div class="switches">
+                    <button data-pad="mode" class="extended" aria-label="Mode">Mode</button>
                     <button data-pad="start" aria-label="Start">Start</button>
                 </div>
-                <div class="actions" role="group" aria-label="Action buttons">
+                <div class="actions upper extended" role="group" aria-label="Extra buttons">
+                    <button data-pad="x" aria-label="Button X"><span>X</span></button>
+                    <button data-pad="y" aria-label="Button Y"><span>Y</span></button>
+                    <button data-pad="z" aria-label="Button Z"><span>Z</span></button>
+                </div>
+                <div class="actions lower" role="group" aria-label="Action buttons">
                     <button data-pad="a" aria-label="Button A"><span>A</span></button>
                     <button data-pad="b" aria-label="Button B"><span>B</span></button>
                     <button data-pad="c" aria-label="Button C"><span>C</span></button>
@@ -115,7 +122,7 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pause" d="M8 5v14M16 5v14" stroke-width="4"/><path class="play" d="M6 4l13 8-13 8z" fill="currentColor"/></svg>
                     <span>Pause</span>
                 </button>
-                <button id="reset-btn" title="Restart preview" disabled>
+                <button id="reset-btn" title="Restart cartridge" disabled>
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>
                     Reset
                 </button>
@@ -148,6 +155,7 @@
                         Gamepad
                     </h2>
                     <span id="gamepad" role="status">Not connected</span>
+                    <button id="pad-setup" aria-haspopup="dialog">Set up</button>
                 </div>
             </div>
 
@@ -159,11 +167,48 @@
                 <dl>
                     <div><dt>D-pad</dt><dd><kbd data-key="ArrowLeft">←</kbd><kbd data-key="ArrowUp">↑</kbd><kbd data-key="ArrowDown">↓</kbd><kbd data-key="ArrowRight">→</kbd></dd></div>
                     <div><dt>Start</dt><dd><kbd data-key="Enter">Enter</kbd></dd></div>
+                    <div class="extended"><dt>X / Y / Z</dt><dd><kbd data-key="KeyA">A</kbd><kbd data-key="KeyS">S</kbd><kbd data-key="KeyD">D</kbd></dd></div>
+                    <div class="extended"><dt>Mode</dt><dd><kbd data-key="KeyM">M</kbd></dd></div>
                     <div><dt>A / B / C</dt><dd><kbd data-key="KeyZ">Z</kbd><kbd data-key="KeyX">X</kbd><kbd data-key="KeyC">C</kbd></dd></div>
                     <div><dt>Pause</dt><dd><kbd data-key="Space">Space</kbd></dd></div>
                 </dl>
             </div>
         </section>
     </main>
+    <dialog id="pad-dialog" aria-labelledby="pad-heading">
+        <div class="eyebrow"><i aria-hidden="true"></i>Player 1</div>
+        <h2 id="pad-heading">Gamepad setup</h2>
+        <div id="pad-options">
+            <div class="row">
+                <label for="pad-type">Genesis pad</label>
+                <select id="pad-type">
+                    <option value="3">3 buttons</option>
+                    <option value="6">6 buttons</option>
+                </select>
+            </div>
+            <label for="pad-select">Controller</label>
+            <select id="pad-select"></select>
+        </div>
+        <div class="pad-monitor">
+            <strong id="pad-name">No controller detected</strong>
+            <span id="pad-signal"></span>
+        </div>
+        <p id="pad-help" role="status"></p>
+        <div id="bindings" aria-label="Button assignments"></div>
+        <div class="pad-footer" id="pad-actions">
+            <button id="pad-test">Test buttons</button>
+            <button id="pad-defaults">Restore defaults</button>
+            <button id="pad-done">Done</button>
+        </div>
+        <div id="button-test" hidden>
+            <div id="test-results" aria-label="Button test results"></div>
+            <div class="pad-footer">
+                <button id="test-cancel">Cancel</button>
+                <button id="test-back">Back</button>
+                <button id="test-skip">Skip</button>
+                <button id="test-apply" hidden>Apply</button>
+            </div>
+        </div>
+    </dialog>
 </body>
 </html>

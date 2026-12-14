@@ -28,6 +28,9 @@ function png({ width, height, pixels }) {
 }
 
 mkdirSync("dist/frames", { recursive: true });
+// An original cartridge for the file picker and drag/drop checks.
+writeFileSync("dist/signal-point.bin", videoCartridge(256, 320));
+console.log("Browser test cartridge: dist/signal-point.bin");
 for (const width of [256, 320]) {
     const machine = new Genesis(videoCartridge(width));
     let frame;

@@ -1,6 +1,8 @@
+import type { AcclaimBoard } from "./eeprom.js";
 import { Arbiter, M68K_TICK, MAIN_TRANSFER, type Transfer } from "./arbiter.js";
 import type { M68k } from "./m68k.js";
 import { Vdp, videoPort, type VideoEvent } from "./vdp.js";
+import { Mixer, psgPort } from "./mixer.js";
 import { IO } from "./io.js";
 import { SoundBus, type SoundEvent } from "./soundBus.js";
 
@@ -28,6 +30,7 @@ export class MainBus {
     private readonly ram = new Uint8Array(0x10000);
 
     readonly io = new IO();
+    readonly audio: Mixer;
     readonly sound: SoundBus;
     readonly vdp: Vdp;
 
@@ -38,15 +41,17 @@ export class MainBus {
     constructor(private readonly rom: Uint8Array, private readonly trace?: (event: BusAccess) => void,
         private readonly now: () => number = () => 0, soundTrace?: (event: SoundEvent) => void,
         transferTrace?: (transfer: Transfer) => void, videoTrace?: (event: VideoEvent) => void,
-        irq?: (level: number) => void) {
+        irq?: (level: number) => void, sampleRate = 48000, private readonly board?: AcclaimBoard) {
+        this.audio = new Mixer(sampleRate);
         this.arbiter = new Arbiter(transferTrace);
         this.vdp = new Vdp({
             trace: videoTrace, irq, zIRQ: on => this.sound.cpu.setIRQ(on),
-            memory: address => address < this.rom.length || address >= RAM_BASE ? this.peek16(address) : 0xffff,
+            memory: address => address < this.rom.length || address >= RAM_BASE || board?.readsMemory(address)
+                ? this.peek16(address) : 0xffff,
             available: tick => this.arbiter.available(tick),
             reserve: (tick, ticks) => this.arbiter.scheduleDMA(tick, ticks)
         });
-        this.sound = new SoundBus(rom, this.ram, soundTrace, this.arbiter, this.vdp);
+        this.sound = new SoundBus(rom, this.ram, soundTrace, this.arbiter, this.vdp, this.audio, board);
     }
 
     /** Host accesses outside an executing CPU never consume bus time. */
@@ -83,6 +88,7 @@ export class MainBus {
             this.active.clocks += this.waitTicks / M68K_TICK;
         }
         this.syncDevices(this.now());
+        if ((address & 0xffe000) === 0xa04000 && !write) this.audio.sync(this.now());
         if (this.active && videoPort(address)) {
             let next;
             while ((next = this.vdp.retry(address, write))) {
@@ -107,12 +113,22 @@ export class MainBus {
 
     peek8(address: number): number {
         address &= ADDRESS_MASK;
+        if (address >= 0x200000 && this.board?.readsMemory(address)) return this.board.read(address);
         if (address < this.rom.length) return this.rom[address];
+        // Smaller power-of-two ROMs leave the upper cartridge address pins disconnected.
+        if (address < 0x400000 && !(this.rom.length & (this.rom.length - 1))) {
+            return this.rom[address & (this.rom.length - 1)];
+        }
         if (address >= RAM_BASE) return this.ram[address & 0xffff];
         if ((address >>> 16) === 0xa0) return this.sound.mainRead(address & 0xffff);
-        if (address >= 0xa10000 && address <= 0xa1000d) return this.io.read((address & 15) >>> 1);
-        if (address === 0xa11100) return this.sound.hasBus ? 0 : 1;
-        if (address === 0xa11101) return 0;
+        if (address >= 0xa10000 && address <= 0xa1001f) return this.io.read((address & 31) >>> 1, this.now());
+        if ((address & 0xfffffe) === 0xa11100) {
+            // BUSACK only drives D8. During CPU transfers use the prefetched
+            // instruction word for floating bits. Direct host checks see the line alone.
+            const floating = this.active?.prefetch[1] ?? 0;
+            if (address & 1) return floating & 255;
+            return ((floating >>> 8) & 0xfe) | (this.sound.hasBus ? 0 : 1);
+        }
         if (videoPort(address)) return this.vdp.peek(address) >>> (address & 1 ? 0 : 8) & 255;
         throw new Error(`Unmapped read at ${hex(address, 6)}`);
     }
@@ -145,17 +161,27 @@ export class MainBus {
         return this.read16(address, access) * 0x10000 + this.read16(address + 2, access);
     }
 
-    private invalidWrite(address: number): never {
-        if (address < this.rom.length) throw new Error(`Write to read-only ROM at ${hex(address, 6)}`);
+    private invalidWrite(address: number): void {
+        if (address < this.rom.length) {
+            // A linear ROM accepts the bus cycle without changing the cartridge.
+            // Keep direct host edits diagnostic.
+            if (this.active) return;
+            throw new Error(`Write to read-only ROM at ${hex(address, 6)}`);
+        }
         throw new Error(`Unmapped write at ${hex(address, 6)}`);
     }
 
     private deviceWrite(address: number, value: number, word: boolean): void {
+        if (this.board?.write(address, value, word)) return;
+        if (psgPort(address)) {
+            if (word || (address & 1)) this.audio.writePSG(value & 255, this.now());
+            return;
+        }
         if (videoPort(address)) return this.vdp.write(address, word ? value : value * 257);
         const high = word ? value >>> 8 : value;
         if ((address >>> 16) === 0xa0) this.sound.mainWrite(address & 0xffff, high, this.now());
-        else if (address >= 0xa10000 && address <= 0xa1000d) {
-            if (word || (address & 1)) this.io.write((address & 15) >>> 1, value & 255);
+        else if (address >= 0xa10000 && address <= 0xa1001f) {
+            if (word || (address & 1)) this.io.write((address & 31) >>> 1, value & 255, this.now());
         } else if (address === 0xa11100) this.sound.request(!!(high & 1), this.now());
         else if (address === 0xa11200) this.sound.reset(!(high & 1), this.now());
         else if (address !== 0xa11101 && address !== 0xa11201) this.invalidWrite(address);

@@ -1,17 +1,31 @@
 # ts-GEN · Sega Genesis / Mega Drive
 
-A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and an offline browser preview. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
+A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and offline browser gameplay. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
 
-**Milestone 3 · Native video.** The 68000 and Z80 run alongside a Mode 5 video display processor (VDP). A generated cartridge draws this scene at 256 × 224 and 320 × 224 through the emulated video ports. The [browser preview](index.html) still opens without a build. Audio synthesis and browser gameplay are next.
+**Milestone 4 · Playable in the browser.** The 68000 and Z80 now drive live video and stereo sound. Double Dragon, Sonic the Hedgehog and Altered Beast reached gameplay and reproduced the same frames and audio on a second run. See [what was tested](docs/PLAN.md#4-make-a-cartridge-playable).
+
+## Play a cartridge
+
+With Node.js 22 and npm, run these commands once from the project directory.
+
+```sh
+npm ci
+npm run build
+```
+
+Open [index.html](index.html) directly in your browser. Click **Load ROM**, click the standby screen or drop a local `.md`, `.bin` or `.smd` file onto the page. Everything runs locally. Rebuild after changing the source.
+
+**Game saves do not persist yet.** NBA Jam and NBA Jam Tournament Edition can use their cartridge memory during play. Reset starts a new session. Eject, replacing the cartridge or closing the page discards your progress. Some cartridges that access extra memory or special hardware stop with a diagnostic.
+
+To try the display without a game, run `npm run video` and load `dist/signal-point.bin`. This original test cartridge switches from 256 to 320 pixels wide and displays the following image.
 
 ![Signal Point, a lighthouse at sunset rendered by ts-GEN in 320 × 224 mode](docs/signal-point.png)
 
 ## Run the diagnostics
 
-Use Node.js 22 and npm in the project directory.
+After installation, run the core checks from the project directory.
 
 ```sh
-npm ci
 npm run typecheck
 npm test
 npm run trace
@@ -30,22 +44,38 @@ These diagnostics generate their cartridges in memory. No game files are require
 
 **`npm run trace`** runs the first 16 KiB cartridge in both raw and interleaved form. Each should have the same SHA-256 digest and leave `$1234` at `$FF0000` and its mirror `$E00000`. The next instruction address should be `$000208` after **30 CPU clocks** (210 master ticks), excluding reset and waits. [See the instruction bytes and timing](docs/TECHNICAL.md#first-cpu-test).
 
-The [optional processor suites](docs/TECHNICAL.md#processor-vector-results) passed all 317,500 MC68000 cases and 1,604,000 Z80 cases at the pinned revisions. The next milestone is [playable cartridges in the browser](docs/PLAN.md#4-make-a-cartridge-playable).
+The [optional processor suites](docs/TECHNICAL.md#processor-vector-results) passed all 317,500 MC68000 cases and 1,604,000 Z80 cases at the pinned revisions. The next milestone is [saves, replays and single-file packaging](docs/PLAN.md#5-protect-progress-and-package-the-emulator).
 
-## Try the preview
+## Controls
 
-Select **Load ROM**, click the screen or drop a non-empty `.md`, `.bin` or `.smd` file. The preview uses only the name and size. Pause, Resume, Reset and Eject change the preview state. Start is a controller input.
+Start is a controller input. **Pause** suspends the machine and clears queued audio. Click **Resume** or tap the paused display to continue. Leaving the window releases held controls and pauses playback. A rejected file leaves the current cartridge available.
 
 | Control | Keyboard |
 | --- | --- |
 | D-pad | Arrow keys |
 | A / B / C | Z / X / C |
+| X / Y / Z (six-button mode) | A / S / D |
+| Mode (six-button mode) | M |
 | Start | Enter |
-| Pause or resume the preview | Space |
+| Pause or resume | Space |
 
-Slide across the D-pad or hold two directions and an action together. The buttons and keyboard guide light up together. Standard gamepads use the D-pad or left stick, face buttons 0–2 and Start. Tab moves focus between controls. Enter and Space activate a focused button.
+Slide across the D-pad or hold two directions and an action together. The buttons and keyboard guide light up together. Tab moves focus between controls. Enter and Space activate a focused button.
 
-Try the **Pixel**, **Smooth** and **CRT** filters. Short button tones demonstrate volume and mute. The browser remembers the theme, display mode, volume and mute setting when local storage is available.
+Try the **Pixel**, **Smooth** and **CRT** filters. Mute silences the output and preserves the volume setting. The browser remembers the theme, display mode, volume and mute setting when local storage is available.
+
+### Gamepad setup
+
+Press a button on each pad while the page has focus. Choose **Gamepad → Set up**. Setup pauses a running game while you test the controls.
+
+1. Pick **3 buttons** (default) or **6 buttons**. The second option adds X, Y, Z and Mode to the console and keyboard guide.
+2. Leave **Automatic** selected to follow the last pad used, or pin one controller to Player 1. A generic USB adapter may appear as **USB Gamepad**. A pinned controller stays selected through a disconnect.
+3. Choose **Test buttons** for a guided check. Press and release each control in order. Use **Back** to redo a step and **Skip** for missing buttons. Review the results, then apply the three- or six-button layout. **Cancel** leaves the saved profile alone.
+4. To change one assignment, select its slot and press a control. Already assigned inputs trade places. The test reports the two shoulders separately. You can assign either to a Genesis control here.
+5. Choose **Done**. The browser remembers the pad type, selection and controller mappings when storage is available. **Restore defaults** resets the current controller's assignments.
+
+On the tested raw USB Genesis pad (`0079:0011`, 10 buttons and two axes), A/B/C use buttons 1/2/4 and X/Y/Z use 0/3/5. Start and Mode use 9 and 8. The shoulders use 6 and 7. Saved assignments take priority. Use **Restore defaults** to select the measured layout again.
+
+Standard pads start with the D-pad or left stick, face buttons 0–2 for A/B/C and button 9 for Start. Raw pad layouts vary. If a pad is missing, try the local file, localhost or HTTPS and press a button again. See [browser gamepad detection](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API).
 
 ## Start here
 
@@ -56,24 +86,28 @@ Try the **Pixel**, **Smooth** and **CRT** filters. Short button tones demonstrat
 | Build the first test cartridge | [68000 reset and first program](docs/TECHNICAL.md#first-cpu-test) |
 | Investigate a game that behaves differently | [Comparison procedure](docs/PLAN.md#how-to-investigate-a-difference) |
 
-## First playable target
+## Supported hardware
 
-Start with a North American NTSC Model 1 configuration, direct cartridge startup, a three-button pad and ordinary cartridges up to 4 MiB. The 68000 runs the game. The Z80 can run a sound driver while the video display processor draws two scrolling planes, a window and sprites. The YM2612 and PSG supply the soundtrack.
+The current profile is an NTSC Genesis with direct cartridge startup, a three- or six-button pad and linear ROMs up to 4 MiB. The Mode 5 renderer supports 256 × 224 and 320 × 224. Audio combines six FM channels, DAC samples and PSG tones and noise. The [sound model](docs/TECHNICAL.md#sound) approximates chip behavior and the [video model](docs/TECHNICAL.md#video) renders one scanline at a time.
 
-A playable build must reach gameplay, respond to controls, keep audio in time and reproduce the same run from power-on with recorded inputs. PAL timing, six-button controllers and additional cartridge hardware follow the first playable build. Sega CD, 32X and Master System compatibility are outside the initial scope.
+The [Acclaim serial memory boards](docs/TECHNICAL.md#acclaim-cartridges) support the two NBA Jam games in memory. PAL, persistent saves, SRAM, interlace and additional cartridge boards remain open. Sega CD, 32X and Master System compatibility are outside the initial scope.
 
 ## The console
 
-The graphite case, red power lamp and companion panel carry forward the ts-NES, ts-GBC and ts-SMS designs. The Genesis adds a gold **16-BIT** badge, round rocker and curved A/B/C row. The [original standby artwork](assets/standby.png) is 320 × 224 pixels and scales to 640 × 448 on large screens. A future six-button layout can extend the control deck downward to fit X/Y/Z above A/B/C while keeping the screen size. The eventual download should be one self-contained HTML file that works offline.
+The graphite case, red power lamp and companion panel carry forward the ts-NES, ts-GBC and ts-SMS designs. The Genesis adds a gold **16-BIT** badge, round rocker and curved A/B/C row. The [original standby artwork](assets/standby.png) is 320 × 224 pixels and scales to 640 × 448 on large screens. Six-button mode extends the deck below the display with a smaller row of buttons above A/B/C. The eventual download should be one self-contained HTML file that works offline.
 
 ## Local cartridges
 
 Keep game files in `roms/`. For an optional local check, run `npm run inspect` or `npm run inspect -- /path/to/roms`. This reads headers, computes normalized hashes and loads the 68000 reset vectors and initial prefetch words. It stops before the first instruction. The loader detects raw and interleaved data from the bytes of `.md`, `.bin` and `.smd` files. Equivalent layouts share a cartridge identity.
 
+Run `npm run smoke` for a longer startup check on the entire local folder. The default runs 360 frames per file with scripted Start presses and checks for a picture. Use `npm run smoke -- /path/to/roms 600` for another frame count. The command continues after errors and exits with a failure status if any file stops early. An image or a logo alone cannot confirm gameplay.
+
+For a [deterministic gameplay check](docs/TECHNICAL.md#gameplay-replay), run `npm run replay -- "roms/example.bin"` with your own file. This boots twice, supplies a fixed input sequence and compares the resulting video, audio and timing. A matching replay alone cannot establish playability.
+
 Git ignores local cartridges, firmware, saves, states, traces and builds. Since `.md` also names a ROM format, put new Markdown guides under `docs/`. Keep private files out of examples and releases.
 
 ## Check a change
 
-Run `node --check mock.js`. Open the preview at 1280 × 720, 1024 × 768 and 390 × 844 in both themes. Check a held diagonal plus B, pointer cancellation, focus loss, keyboard navigation and mute. Try a rejected file while another is selected, then eject and load the same file again. No commercial cartridges are needed for these checks.
+Run `npm test` and `node --check app.js`. Open the built page at 1280 × 720, 1024 × 768 and 390 × 844 in both themes. Check a held diagonal plus B, pointer cancellation, focus loss, keyboard navigation and mute. Try a rejected file while another is selected, then eject and load the same file again. No commercial cartridges are needed for these checks.
 
 [Press Start 2P](assets/press-start-2p.woff2) is bundled under the [SIL Open Font License](assets/press-start-2p-LICENSE.txt).

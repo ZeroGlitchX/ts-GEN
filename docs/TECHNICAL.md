@@ -2,23 +2,26 @@
 
 [README](../README.md) · [Implementation plan](PLAN.md) · [First CPU test](#first-cpu-test)
 
-**Status** — Milestone 3 runs both CPUs, the cartridge and memory buses, three-button controller ports and a Mode 5 VDP in Node. The browser preview remains separate. Audio synthesis, browser integration and persistent saves are planned.
+**Status** — Milestone 4 runs the same Genesis core in Node and the browser. It supports live video, audio and three- or six-button input. Persistent saves and the single-file release are planned.
 
 ## What exists today
 
-[The page](../index.html) shows [original 320 × 224 standby art](../assets/standby.png) inside the handheld. [The stylesheet](../styles.css) implements the responsive shell, display filters and two themes. [The preview script](../mock.js) manages file metadata, button tones, preferences and held inputs from keyboard, pointer and gamepad. It leaves the file contents untouched. The page does not import the core yet.
+[The page](../index.html) shows [original 320 × 224 standby art](../assets/standby.png) until a cartridge is loaded. The [browser host](../app.js) draws the VDP canvas and sends stereo samples to Web Audio. The [stylesheet](../styles.css) implements the console, filters and two themes.
 
 | Implemented module | Scope and limits |
 | --- | --- |
-| [cartridge.ts](../src/cartridge.ts) | Owns the normalized payload, header, reset checks, warnings and SHA-256 identity. Extra memory is metadata only. |
-| [bus.ts](../src/bus.ts) | Big-endian byte and word access, paired reads, 24-bit addresses, linear ROM and mirrored work RAM. Misaligned words, ROM writes and unmapped devices stop with diagnostics. |
+| [cartridge.ts](../src/cartridge.ts) | Owns the normalized payload, header, reset checks, warnings and SHA-256 identity. The `RA` descriptor is metadata. |
+| [eeprom.ts](../src/eeprom.ts) | Acclaim 16M and 32M serial boards, page writes and sequential reads. Each cartridge load creates fresh memory. |
+| [bus.ts](../src/bus.ts) | Big-endian byte and word access, paired reads, 24-bit addresses, linear ROM and mirrored work RAM. Misaligned words and unmapped devices stop with diagnostics. CPU stores to linear ROM leave its bytes intact. |
 | [m68k.ts](../src/m68k.ts), [m68kTiming.ts](../src/m68kTiming.ts) | Original 68000 instruction families, addressing, flags, prefetch, user and supervisor stacks, exceptions and autovectored interrupts. |
 | [z80.ts](../src/z80.ts), [z80Flags.ts](../src/z80Flags.ts) | Resumable Z80 machine cycles, instruction stepping and flags adapted from ts-SMS. |
 | [arbiter.ts](../src/arbiter.ts) | Main-bus ownership, CPU phase, refresh, DMA reservations and per-transfer timing. |
 | [soundBus.ts](../src/soundBus.ts) | Sound RAM, reset, arbitration, serial bank, cartridge reads, work RAM writes and sound subsystem snapshots. |
-| [io.ts](../src/io.ts) | Overseas NTSC version register, data latches, pin direction and two configurable three-button ports. |
+| [io.ts](../src/io.ts) | Overseas NTSC version register, data latches, pin direction and two independent three- or six-button ports. |
 | [vdp.ts](../src/vdp.ts), [videoTiming.ts](../src/videoTiming.ts) | Video ports, FIFO, read-ahead, DMA, beam counters, interrupts and CPU waits. |
 | [mode5.ts](../src/mode5.ts) | Scanline composition of planes, window and sprites in H32 and H40. |
+| [ym2612.ts](../src/ym2612.ts), [psg.ts](../src/psg.ts), [mixer.ts](../src/mixer.ts) | Timed FM, DAC, PSG, timer flags and stereo output. |
+| [gamepads.ts](../src/gamepads.ts), [controllers.js](../controllers.js) | Browser pad selection, raw and standard inputs, per-device assignments and live testing. |
 | [genesis.ts](../src/genesis.ts) | Candidate machine replacement, instruction stepping, master tick budgets and native frames. |
 
 After `npm run build`, a Node caller can use the core directly.
@@ -114,9 +117,9 @@ Browser host ── input, canvas, audio queue, storage
 | `src/io.ts` | Version register, pin directions and controller protocols | Read one held button in each TH phase |
 | `src/state.ts`, `src/replay.ts` | Versioned snapshots, cartridge identity and input timestamps | Restore mid-frame and repeat the next 120 frames |
 
-The core takes bytes, a hardware profile and timestamped input. It returns native pixels, audio and optional trace events. Node and the browser must use the same core. Keep file access, DOM APIs, wall time and storage in the host. Provide a side-effect-free debugger peek so inspecting the VDP cannot consume a read or clear a flag.
+The current core takes cartridge bytes and pad state with an NTSC hardware profile. It returns native pixels, audio and optional trace events. Keep file access, DOM APIs, wall time and storage in the host. Provide a side-effect-free debugger peek so inspecting the VDP cannot consume a read or clear a flag.
 
-**What carries over from ts-SMS** — The Z80 core, flags and processor tests now use a Genesis bus adapter. The current SMS PSG combines tone generation with SMS timing and optional YM2413 audio. Isolate the tone and noise logic and verify it independently. The Genesis uses its own Mode 5 video path and still needs a YM2612. Keep the new repo buildable without a sibling checkout.
+**What carries over from ts-SMS** — The Z80 core, flags and processor tests use a Genesis bus adapter. Mode 5 video, PSG timing and FM sound are implemented here. Builds need no sibling checkout.
 
 ## Cartridge loading
 
@@ -137,12 +140,13 @@ Use the [cartridge ID table](https://www.plutiedev.com/rom-header) with the Sega
 
 Use the low 24 bits of a 68000 bus address. Keep full-width CPU registers internally. The external bus transfers 16 bits at a time. An even byte uses the upper lane, an odd byte the lower lane. A longword needs two transfers in the order specified for the instruction. An odd word or longword must cause an address error before the device is modified.
 
-| 68000 address | Planned behavior |
+| 68000 address | Current behavior |
 | --- | --- |
-| `$000000–$3FFFFF` | Up to 4 MiB of linear ROM. Any smaller-ROM mirrors and save overlays belong to the cartridge board. |
+| `$000000–$3FFFFF` | Up to 4 MiB of linear ROM. 68000 data reads mirror power-of-two ROMs in the cartridge range. [Acclaim overlays](#acclaim-cartridges) take priority over ROM reads when enabled. |
 | `$A00000–$A0FFFF` | Z80 address window, gated by bus ownership and reset. Decode individual devices on the sound bus. |
 | `$A10001` | Version. Bit 7 selects overseas, bit 6 PAL, low nibble hardware version. Start with overseas NTSC, revision zero. |
 | `$A10003 / $A10005` | Data ports 1 and 2. Direction registers at `$A10009 / $A1000B`. |
+| `$A1000F–$A1001F` | Idle serial ports with transmit and control latches. No serial peer. |
 | `$A11100 / $A11200` | Z80 bus request and reset. Word bit 8 corresponds to bit 0 of the even-addressed byte. |
 | `$C00000 / $C00004 / $C00008` | VDP data, control or status, and H/V counter. Decode mirrors and byte behavior per port. |
 | `$C00011` | PSG byte write |
@@ -150,7 +154,22 @@ Use the low 24 bits of a 68000 bus address. Keep full-width CPU registers intern
 
 This map lists the first supported devices. Keep open bus, ignored writes and stalled accesses distinct. During development, trace an unresolved address with the bus owner, PC, width and tick. Avoid making every unmapped read return zero.
 
+**Double Dragon startup** — The 68000 issues word stores whose low 24 address bits land in cartridge ROM. The bus charges and traces these transfers, leaving ROM intact. Direct host edits still raise a diagnostic. The game then tests the entire high byte of `$A11100`. Only D8 carries BUSACK. During a CPU read we approximate the other bits with the prefetched instruction word. Returning zero for those bits made the program loop while it already owned the bus. See the [regression tests](../tests/machine.test.mjs) and [jgenesis open-bus notes](https://github.com/jsgroth/jgenesis/blob/master/CHANGELOG.md).
+
 Cold power-on selects a board and loads the initial supervisor stack pointer and program counter from cartridge offsets `$0` and `$4`. Separate power-on from the console Reset button and the privileged 68000 RESET instruction. Reserve a later TMSS profile for firmware mapping, version detection and VDP unlock tests. The first profile needs no boot ROM.
+
+### Acclaim cartridges
+
+NBA Jam Rev 1 executes `MOVE.W #1,($200000).L` at `$13FA88` after 196,124,896 CPU clocks. It drives the serial memory pins. The normalized header product code selects the board. The filename and the instruction address play no part in address decoding. See the [board identifiers](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/eeprom_i2c.c#L140-L143), [device sizes](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/eeprom_i2c.c#L65-L98) and [wiring in Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/eeprom_i2c.c#L717-L810).
+
+| Product | Chip and pages | 68000 port |
+| --- | --- | --- |
+| NBA Jam (`T-081326` or `T-81033`) | X24C02, 256 bytes, 4-byte pages | `$200000–$3FFFFF`. Write clock on D1 and data on D0. Read data on D1. |
+| Tournament Edition (`T-81406`) | 24C04, 512 bytes, 16-byte pages | `$200000–$2FFFFF`. Word writes select ROM (D0 high, power-on default) or serial reads (D0 low). Byte writes drive clock on the even lane and data on the odd lane. Read data on D0. |
+
+The 68000 and the Z80 bank window share a chip. Rising clock edges sample data. Falling edges prepare the next bit or acknowledgment so a game can sample before raising the clock. Peeking at the port never advances the chip. A repeated START retains the address. Writes wrap within the current page and commit on STOP. Sequential reads wrap across the whole chip. The [generated cartridge tests](../tests/eeprom.test.mjs) drive these pins without a game file.
+
+Memory starts at `$FF` on each load. There is no modeled write-cycle busy interval or persistent storage yet. The frontend creates a new machine on Reset.
 
 ### First CPU test
 
@@ -224,7 +243,7 @@ For each bank write, compute `bank = (bank >>> 1) | ((data & 1) << 8)`. Nine wri
 
 **[Handoff test](../tests/sound.test.mjs)** — Run `npm run handoff` to see the event timeline. Generate a 64 KiB cartridge with `$A5` at offset `$8123`. The uploaded Z80 program writes one followed by eight zeroes to the bank register, reads `$8123` and stores the result at `$1FFE`. Write a ready flag last and halt. After reacquiring the bus, the 68000 should see `$A5` at `$A01FFE`. The [fixture](../scripts/fixture.mjs) also stores `$5A` at `$1FFC` and `$01` at `$1FFF`. The 68000 copies these three bytes to the corresponding offsets of `$FF0000`. The test restores sound RAM, CPU state, timing, bank and line state after the fourth bank write. A suspended instruction is reconstructed by feeding its completed inputs back into the decoder without repeating external writes. Restore this sound-only snapshot alongside the same 68000 and DMA timeline.
 
-Without a grant the main CPU reads `$FF` from the sound window and writes have no effect. Z80 bus cycles to the VDP use the same ports and FIFO as the 68000. Unimplemented audio ports read `$FF` and ignore writes on the Z80 side. Banked work RAM is write-only in this model. These cases need hardware comparison as the device map expands.
+Without a grant the main CPU reads `$FF` from the sound window and writes have no effect. Z80 bus cycles to the VDP use the same ports and FIFO as the 68000. The FM address and data ports share the mixer with the 68000. Banked work RAM is write-only in this model. These cases need hardware comparison as the device map expands.
 
 ## Video
 
@@ -251,7 +270,7 @@ Length zero represents 65,536 units. The [transfer tests](../tests/vdp.test.mjs)
 
 ### Beam and interrupts
 
-A frame has 262 lines of 3,420 master ticks. Line 0 starts at tick 0. The horizontal interrupt counter reloads from register 10 and counts down at line boundaries 1 through 224. Register 0 enables level 4. The VDP publishes the completed image at line 224, tick 766,080 within the frame. The vertical request follows at offset 770 in H32 or 788 in H40. Register 1 enables level 6. Acknowledging level 6 exposes a pending level 4. The independent Z80 interrupt runs from the vertical request until line 225 even if the 68000 interrupt is masked.
+A frame has 262 lines of 3,420 master ticks. Line 0 starts at tick 0. The horizontal interrupt counter reloads from register 10 and counts down through line 224. After the final blank line reloads the counter, the next frame includes line zero. Register 10 set to zero generates 225 requests per complete frame with prompt acknowledgement. Register 0 enables level 4. The VDP publishes the completed image at line 224, tick 766,080 within the frame. The vertical request follows at offset 770 in H32 or 788 in H40. Register 1 enables level 6. Acknowledging level 6 exposes a pending level 4. The independent Z80 interrupt runs from the vertical request until line 225 even if the 68000 interrupt is masked.
 
 The H/V port at `$C00008` follows the [counter discontinuities](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/hvc.h#L144-L177) and can be frozen with register 0. Width changes take effect for draw and vertical interrupt timing on the next line. The tests check the [blanking edges](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L57-L64), [Z80 pulse](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/system.c#L491-L525), STOP wakeup and interrupt return. Pass `videoTrace` to `Genesis` to record frame, DMA, stall and interrupt events with their line and tick.
 
@@ -284,19 +303,63 @@ Configure TH as an output with bit 6 of the control register. Combine driven out
 | High | C | B | Right | Left | Down | Up | `$3F` |
 | Low | Start | A | 0 | 0 | Down | Up | `$33` |
 
-Use `machine.bus.io.setPad(1, { right: true, a: true })` or pass `null` to disconnect. Port 1 starts connected and port 2 starts disconnected. Hold Right and A together. Expect `$37` high and `$23` low after masking by `$3F`. Test both ports independently. The six-button profile must count TH transitions in emulated time, identify the extended pad, expose Mode / X / Y / Z and return to the normal phase after timeout.
+Use `machine.bus.io.setPad(1, { right: true, a: true })` or pass `null` to disconnect. Port 1 starts connected and port 2 starts disconnected. Hold Right and A together. Expect `$37` high and `$23` low after masking by `$3F`. Test both ports independently. Enable the extended protocol with `machine.bus.io.setSixButton(1, true)`. Both ports count rising edges independently in emulated time. Holding a button or refreshing input does not reset the counter.
 
-Host Pause suspends emulated time. Start is a pad input. Reset acts on the machine. Eject flushes pending battery data, stops playback and returns to standby. Route physical keys, gamepads and pointers through one held-button state. Releasing one source must leave another held source active.
+| Six-button handshake | D5–D0 |
+| --- | --- |
+| Third TH low | Start, A, 0, 0, 0, 0 |
+| Next TH high | C, B, Mode, X, Y, Z |
+| Fourth TH low | Start, A, 1, 1, 1, 1 |
+| Following high | Normal high response |
+
+The pad returns to the initial phase after approximately 1.5 ms without a rising edge. This timeout is a model parameter. For the sequence see [Sega’s six-button specification](#hardware-references), [Genesis Plus GX controller logic](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/input_hw/gamepad.c#L128-L175) and [our controller tests](../tests/io.test.mjs).
+
+The [browser adapter](../controllers.js) polls focused pages for new presses, including controllers with an empty mapping string. The profile key uses the browser’s controller ID, mapping type and button/axis counts. Identical devices presenting the same ID and shape share a profile. Automatic selection follows the last active controller. Pinned selection waits for the matching profile. Physical button order depends on the device and browser. A live Linux joystick test measured the raw `0079:0011` layout in the [setup guide](../README.md#gamepad-setup). Only an unmapped browser device with that ID, 10 buttons and two axes gets this default. A stored profile takes priority. The [mapping tests](../tests/gamepads.test.mjs) replay the measured sequence with synthetic reports.
+
+The guided button test locks to the current controller, waits for release between steps and rejects simultaneous or duplicate inputs. A disconnect, focus loss or cancellation discards the draft. Applying a complete layout updates the profile and pad type. L/R have no dedicated Genesis lines and remain available for manual assignment.
+
+Host Pause suspends emulated time. Start is a pad input. Reset acts on the machine. Eject stops playback and returns to standby. Battery storage is pending. Route physical keys, gamepads and pointers through one held-button state. Releasing one source must leave another held source active.
 
 ## Sound
 
-Timestamp every port write from either processor. Advance the chip to the write time before applying the new value.
+Writes from either CPU advance the [mixer](../src/mixer.ts) to the bus completion tick before changing a chip register. `Genesis.step()`, `runTicks()` and `runFrame()` finish any remaining interval. Call `machine.audio.drain()` to obtain interleaved left/right `Float32Array` samples before volume and mute. The default output rate is 48 kHz. Set `sampleRate` in the constructor to match the host.
 
-- **YM2612** — Six FM channels, four operators each, algorithms, feedback, envelopes, LFO, panning, timer flags, busy timing and channel 3 special mode. Route DAC samples through channel 6 when enabled. Compare a keyed note, a timed release, a left-only tone, timer overflow and a DAC ramp.
-- **PSG** — Three square-wave channels and a noise channel. Verify latch/data writes, attenuation, divider behavior and the noise shift register. Compare a known period and a fixed-length noise sequence.
-- **Mixer** — Combine stereo FM and centered PSG with headroom. Accumulate fractional sample time using the actual output rate. Compare pre-volume sample hashes and sample counts at 44.1 and 48 kHz. Mute and volume only affect output gain.
+### YM2612
 
-The browser should unlock audio on user interaction, queue bounded blocks and discard stale samples after pause, reset, restore or eject. Drive emulation from elapsed master ticks. The refresh rate of the host display must never set the console speed.
+The [FM model](../src/ym2612.ts) follows the [Sega sound manual](#hardware-references) and the [YM2612 register guide](https://www.plutiedev.com/ym2612-registers). Z80 ports `$4000/1` and `$4002/3` access the two register banks. The 68000 sees the same ports through `$A04000–03` while it owns the sound bus. Writing the frequency low byte commits the upper pitch bits. Each of six channels has four operators, a feedback path, one of eight routing algorithms and independent left/right enables. Channel 3 can use per-operator pitch. Register `$2B` switches channel 6 to the unsigned 8-bit DAC at `$2A`.
+
+The internal sample period is 1,008 master ticks. Timer A counts `1024 − A` periods. Timer B counts `16 × (256 − B)`. Register `$27` independently starts and stops each counter, gates flag generation and clears flags. Status polls also report a modeled 1,344-tick busy interval after data writes. Resetting the sound processor resets the FM chip.
+
+This is a sample-based approximation. Envelope rates, detune, feedback, LFO modulation, SSG envelopes and busy timing still need comparison against hardware. CSM key pulses, analog filtering, DAC nonlinearity and operator pipeline delays are outside this model.
+
+### PSG and mixing
+
+The [PSG](../src/psg.ts) accepts latch and continuation writes through `$C00011` or `$7F11`. It has three square channels and a 16-bit shift register with periodic and white noise modes. Tone 2 can supply the noise rate. Divider steps take 240 master ticks. See the [PSG programming guide](https://www.plutiedev.com/psg) for channel selection, attenuation and period fields.
+
+The mixer advances FM in native periods and takes the latest stereo sample at each output boundary. It centers PSG output, reserves headroom and carries fractional sample time between calls using integer arithmetic. An undrained queue retains the most recent second. The [audio tests](../tests/audio.test.mjs) check divider periods, noise states, keyed pitches and release, routing, panning, special mode, timers, DAC output, both processors and pre-volume hashes for 44,100 and 48,000 Hz. The hashes check repeatability within this model.
+
+### Browser playback
+
+`npm run build` compiles the strict core for Node and bundles [app.js](../app.js) and the same TypeScript sources into `dist/app.js` with esbuild. The classic script works on `file://`. Cartridge bytes stay in memory. A replacement must pass parsing, reset and its first frame before replacing the session. A selection token prevents an older read completing after a new selection, reset or eject. Later runtime faults stop the machine and show the failing access.
+
+Elapsed animation timestamps supply master ticks. A callback catches up by at most 65 ms after a stall. The host displays the latest completed frame at the existing screen aspect ratio. It queues Web Audio buffers with a 45 ms starting lead, discards an excessive backlog above 150 ms and changes volume through a gain node. Leaving the window, pausing, replacing, resetting and ejecting clear queued sound and held controls. Heavy host load can still interrupt audio.
+
+### Gameplay replay
+
+The [local replay command](../scripts/replay.mjs) takes a cartridge path, frame count and mode. The example paths are placeholders for local files.
+
+```sh
+npm run replay -- "roms/example.bin" 1320 repeat
+npm run replay -- "roms/example.bin" 1320 idle
+npm run replay -- "roms/example.bin" 17978 once
+npm run replay -- "roms/diagnostic.bin" 1080 diagnostic
+```
+
+The default input schedule uses zero-based frame indices. It presses Start on 145–155 and 610–624, holds Right from 850 and presses C for the first 15 frames of each 90-frame interval beginning at 900. `idle` retains just the Start presses. `repeat` reboots and compares both complete streams by SHA-256, sample count, peak, writes and master ticks. `once` uses the same input without the second run.
+
+A Sonic run of 17,978 frames produced 14,400,826 stereo sample pairs at 48 kHz over 16,108,877,197 master ticks. At each frame boundary, the ideal sample count minus the actual count was at least zero and less than one. This measures emulated time only. See the [Milestone 4 checks](PLAN.md#4-make-a-cartridge-playable) for the scope of browser testing.
+
+`diagnostic` navigates to Automatic Tests in [Retro Regen v0.1.9](https://retroregen.com/test-suites/retro-regen-sega-genesis-test-suite/). The verified ROM SHA-256 is `77d3c93a9aa15105923b839131332b299ff618dd4f2839a011901ea949eb1aa7`. The final report was read from the rendered screen. The replay prints hashes and measurements without interpreting the report. The cartridge is external.
 
 ## Persistence and repeatability
 

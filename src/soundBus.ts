@@ -1,4 +1,6 @@
+import type { AcclaimBoard } from "./eeprom.js";
 import { Arbiter, M68K_TICK, Z80_TICK } from "./arbiter.js";
+import { psgPort, type Mixer } from "./mixer.js";
 import { videoPort, type Vdp } from "./vdp.js";
 import { Z80, type Z80Bus, type Z80Cycle } from "./z80.js";
 
@@ -27,6 +29,7 @@ export class SoundBus implements Z80Bus {
     private grantAt: number | null = null;
     private bank = 0;
     private waiting = 0;
+    fmWrites = 0;
     private sequence?: ReturnType<Z80["instruction"]>;
     private cycle?: Z80Cycle;
     private flight?: Flight;
@@ -35,7 +38,7 @@ export class SoundBus implements Z80Bus {
 
     constructor(private readonly rom: Uint8Array, private readonly work: Uint8Array,
         private readonly trace?: (event: SoundEvent) => void, private readonly arbiter = new Arbiter(),
-        private readonly vdp?: Vdp) {}
+        private readonly vdp?: Vdp, private readonly audio?: Mixer, private readonly board?: AcclaimBoard) {}
 
     get cpu() { return this.processor; }
     get hasBus() { return this.grantAt !== null; }
@@ -80,9 +83,15 @@ export class SoundBus implements Z80Bus {
             }
             if (kind === "write") this.vdp.write(mapped, value! * 257);
             else data = this.vdp.read(mapped) >>> (mapped & 1 ? 0 : 8) & 255;
-        } else if (kind === "write") this.write(address, value!, end);
-        else if (kind === "read" || kind === "fetch") data = this.read(address);
-        else if (kind === "input") data = this.input();
+        } else if (mapped !== undefined && psgPort(mapped) && kind === "write") {
+            this.audio?.writePSG(value!, end);
+        } else if (kind === "write") {
+            if ((address & 0xe000) === 0x4000) this.fmWrites++;
+            this.write(address, value!, end);
+        } else if (kind === "read" || kind === "fetch") {
+            if ((address & 0xe000) === 0x4000) this.audio?.sync(end);
+            data = this.read(address);
+        } else if (kind === "input") data = this.input();
         else if (kind === "output") this.output();
         this.waiting += waitTicks / Z80_TICK;
         this.arbiter.trace?.({ owner: "z80", access: kind, width: 8, address, mapped,
@@ -142,6 +151,7 @@ export class SoundBus implements Z80Bus {
         this.next = edge(tick);
         this.trace?.({ tick, action: held ? "reset" : "start" });
         if (held) {
+            this.audio?.resetFM(tick);
             this.processor = new Z80(this);
             this.sequence = undefined;
             this.origin = undefined;
@@ -165,9 +175,11 @@ export class SoundBus implements Z80Bus {
     }
 
     read(address: number): number {
+        if ((address & 0xe000) === 0x4000 && this.audio) return this.audio.status();
         if (address < 0x4000) return this.ram[address & 0x1fff];
         if (address >= 0x8000) {
             const mapped = (this.bank << 15) | (address & 0x7fff);
+            if (this.board?.readsMemory(mapped)) return this.board.read(mapped);
             if (mapped < this.rom.length) return this.rom[mapped];
         }
         return 0xff;
@@ -175,12 +187,14 @@ export class SoundBus implements Z80Bus {
 
     write(address: number, value: number, tick = this.next): void {
         if (address < 0x4000) this.ram[address & 0x1fff] = value;
+        else if ((address & 0xe000) === 0x4000) this.audio?.writeFM(address & 3, value, tick);
         else if ((address & 0xff00) === 0x6000) {
             this.bank = (this.bank >>> 1) | ((value & 1) << 8);
             this.trace?.({ tick, action: "bank", value: this.bank });
         } else if (address >= 0x8000) {
             const mapped = (this.bank << 15) | (address & 0x7fff);
             if (mapped >= 0xe00000) this.work[mapped & 0xffff] = value;
+            else this.board?.write(mapped, value, false);
         }
     }
 
@@ -193,7 +207,7 @@ export class SoundBus implements Z80Bus {
         return {
             ram: this.ram.slice(), state: { ...this.processor.state }, tStates: this.processor.tStates,
             next: this.next, held: this.held, requestAt: this.requestAt, grantAt: this.grantAt,
-            bank: this.bank, waiting: this.waiting, flight: this.flight && { ...this.flight },
+            bank: this.bank, fmWrites: this.fmWrites, waiting: this.waiting, flight: this.flight && { ...this.flight },
             origin: origin && { ...origin, state: { ...origin.state }, inputs: origin.inputs.slice() }
         };
     }
@@ -205,6 +219,7 @@ export class SoundBus implements Z80Bus {
         this.requestAt = saved.requestAt;
         this.grantAt = saved.grantAt;
         this.bank = saved.bank;
+        this.fmWrites = saved.fmWrites;
         this.waiting = saved.waiting;
         this.flight = saved.flight && { ...saved.flight };
         this.arbiter.setBankEnd(this.flight?.release ?? 0);

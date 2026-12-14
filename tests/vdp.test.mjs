@@ -309,3 +309,17 @@ test("a zero-length fill spans 64 KiB and status polls preserve the seed request
     assert.equal(v.cursor, 0xffff);
     assert.ok(v.vram.every(value => value === 0xbb));
 });
+
+test("R10 zero requests an interrupt on line zero through the first blank line after reload", () => {
+    const lines = [];
+    const v = setup(true, true, { irq: level => { if (level === 4) lines.push(v.line); } });
+    reg(v, 0, 0x10);
+    v.sync(FRAME_TICKS - 1);
+    v.acknowledge(4);
+    lines.length = 0;
+    for (let i = 0; i < 262; i++) {
+        v.sync(FRAME_TICKS + i * line);
+        v.acknowledge(4);
+    }
+    assert.deepEqual(lines, Array.from({length: 225}, (_, i) => i));
+});

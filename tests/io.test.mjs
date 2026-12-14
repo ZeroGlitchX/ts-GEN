@@ -66,3 +66,68 @@ test("direction bits mix output latches and input pins independently", () => {
     assert.equal(bus.read8(io + 9), 0);
     assert.equal(bus.read8(io + 3), 0x7f);
 });
+
+test("unconnected serial port controls preserve configuration and leave status idle", () => {
+    const { bus } = new Genesis(testCartridge());
+    for (const tx of [0xa1000f, 0xa10015, 0xa1001b]) {
+        bus.write8(tx, 0x52);
+        bus.write8(tx + 4, 255);
+        assert.equal(bus.read8(tx), 0x52);
+        assert.equal(bus.read8(tx + 2), 0);
+        assert.equal(bus.read8(tx + 4), 0xf8);
+    }
+    bus.resetDevices();
+    assert.equal(bus.read8(0xa10013), 0);
+    assert.equal(bus.read8(0xa10003), 0x7f);
+});
+
+test("six-button TH banks expose identification, Z/Y/X/Mode and release on emulated time", () => {
+    const m = new Genesis(testCartridge());
+    const port = m.bus.io;
+    port.setSixButton(1, true);
+    port.setPad(1, { up: true, b: true, a: true });
+    port.write(4, 64);
+    const phase = (th, t) => {
+        port.write(1, th, t);
+        return port.read(1, t) & 63;
+    };
+    // Programming a high latch while TH is still an input cannot clock the pad.
+    port.write(4, 0);
+    port.write(1, 64);
+    port.write(4, 64);
+    assert.deepEqual([0,64,0,64,0].map((th,i) => phase(th, 50 * i)), [0x22,0x2e,0x22,0x2e,0x20]);
+    assert.equal(phase(64, 250), 0x2f);
+    for (const [key, bit] of [["z", 1], ["y", 2], ["x", 4], ["mode", 8]]) {
+        port.setPad(1, { [key]: true, c: true });
+        assert.equal(phase(64, 260), 0x1f ^ bit);
+    }
+    assert.equal(phase(0, 300), 0x3f);
+    assert.equal(phase(64, 350), 0x1f);
+    port.setPad(1, {right: true, x: true});
+    assert.equal(port.read(1, 90000), 0x77);
+    for (let i = 0; i < 3; i++) {
+        phase(0, 91000 + i * 40);
+        phase(64, 91020 + i * 40);
+    }
+    assert.equal(port.read(1, 92000), 0x7b);
+    assert.equal(port.read(1, 172000), 0x77);
+});
+
+test("the two pad protocols and pulse counts are independent across a real CPU time slice", () => {
+    const m = new Genesis(testCartridge());
+    const {bus} = m;
+    bus.io.setPad(2, {z:true});
+    bus.io.setSixButton(2, true);
+    for (const reg of [3,5]) {
+        bus.write8(io + reg, 64);
+        bus.write8(io + reg + 6, 64);
+        for (let i = 0; i < 3; i++) {
+            bus.write8(io + reg, 0);
+            bus.write8(io + reg, 64);
+        }
+    }
+    assert.equal(bus.read8(io + 3), 0x7f);
+    assert.equal(bus.read8(io + 5), 0x7e);
+    m.runTicks(83000);
+    assert.equal(bus.read8(io + 5), 0x7f);
+});

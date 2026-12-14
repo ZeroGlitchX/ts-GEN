@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Technical design](TECHNICAL.md) · [Hardware references](TECHNICAL.md#hardware-references)
 
-**Current milestone** — Milestone 3 is complete. The Node core renders native frames in both widths. Milestone 4 adds audio, connects the core to the [browser preview](../index.html) and checks gameplay.
+**Current milestone** — Milestone 4 is complete. The [browser app](../index.html) runs local cartridges with sound and live controls after `npm run build`. Milestone 5 covers persistent progress, broader hardware support and offline packaging.
 
 ## First playable target
 
@@ -63,18 +63,40 @@ This checkpoint used synthetic DMA windows. Milestone 3 adds transfers initiated
 
 ### 4. Make a cartridge playable
 
-- [ ] Implement the [sound path](TECHNICAL.md#sound) from timestamped writes. Test PSG, FM, timer flags, panning and channel 6 DAC independently before mixing.
-- [ ] Connect the core to canvas, Web Audio, keyboard, touch and gamepad. Flush stale audio and release held inputs on pause, focus loss and eject. Preserve volume through mute and restore.
-- [ ] Validate a replacement cartridge before retiring the running machine. Keep a failed selection recoverable. Check both themes, all filters and mobile controls with live video.
-- [ ] Run a public diagnostic and local cartridges. Record boot, title, gameplay, controls, audio and reset separately. Investigate the first mismatch before broadening support.
+- [x] Implement the [sound path](TECHNICAL.md#sound) from timestamped writes. Test PSG, FM, timer flags, panning and channel 6 DAC independently before mixing.
+- [x] Connect the core to canvas, Web Audio, keyboard, touch and gamepad. Flush stale audio and release held inputs on pause, focus loss and eject. Preserve volume through mute and restore.
+- [x] Validate a replacement cartridge before retiring the running machine. Keep a failed selection recoverable. Check both themes, all filters and mobile controls with live video.
+- [x] Run a public diagnostic and local cartridges. Record boot, title, gameplay, controls, audio and reset separately. Investigate the first mismatch before broadening support.
 
-**Exit check** — Complete a repeatable gameplay sequence on at least two locally supplied cartridges. Include one sound driver using the Z80 and one scene using DAC playback. Reproduce the input sequence from power-on, check audio drift over five minutes and document any missing effects or timing differences.
+**Exit check** — 91 automated tests passed. The [Retro Regen Genesis Test Suite](https://retroregen.com/test-suites/retro-regen-sega-genesis-test-suite/) v0.1.9 initially failed its every-line interrupt check with 224 requests. Counting line zero after the vertical blank reload brought the result to 225. All 16 automatic checks passed on the rerun. This result covers the automatic menu only.
+
+| Local check | Sonic the Hedgehog | Altered Beast |
+| --- | --- | --- |
+| Boot and title | Sega intro and title | Title and Start prompt |
+| Gameplay | Green Hill Zone, Act 1 | Opening graveyard |
+| Controls in Chrome | Start, move right, jump and collect rings | Start, advance and use the C action |
+| Sound | FM, PSG and DAC writes, nonzero stereo output | Z80 FM writes, DAC data and nonzero stereo output |
+| Reset | Startup restarted | Startup restarted |
+| [Replay](TECHNICAL.md#gameplay-replay) | 1,320 frames matched | 1,320 frames matched |
+
+Both games ran from local files in Chrome. The browser checks also covered both themes, all three filters, the volume setting across mute, simultaneous touch inputs, keyboard and simulated gamepad, focus loss, rejected file replacement, drag/drop, reset and eject. No external requests were needed. A separate 17,978-frame Sonic run kept generated audio within one sample of the master clock for five emulated minutes. Host audio latency and chip accuracy still need independent measurement.
+
+**Initial 65-frame check** — 92 of 97 local files completed a 65-frame startup check without an exception. This short run does not verify gameplay. NBA Jam Tournament Edition and Tecmo Super Bowl stopped on writes to `$200000`, Sonic & Knuckles and Sonic 3 on `$A130F1`, and Virtua Racing on `$30FE08`. Investigate those cartridge mappings separately. Save memory, special boards and persistent state are still open.
+
+### Follow-up compatibility checks
+
+- Double Dragon originally stopped on frame 82 after the short startup check. The [bus fixes](TECHNICAL.md#main-bus-and-startup) brought it to Mission 1. A Chrome run with simulated controller input showed movement and attacks. A 1,320-frame power-on replay matched frame and audio hashes. The earlier Sonic and Altered Beast replay hashes were unchanged.
+- After the fixes, 91 of 97 local files reached 360 frames and produced a nonuniform image. Six stopped on cartridge accesses. Phantasy Star IV, Sonic & Knuckles and Sonic 3 reached `$A130F1`. Phantasy Star II reached `$200741`, Tecmo Super Bowl `$200000` and Virtua Racing `$30FE08`. NBA Jam Tournament Edition now completes this startup check. Save hardware still needs dedicated support. Use `npm run smoke` to repeat the check.
+- All 98 automated tests and the 16 public automatic diagnostic checks passed. Retro Regen's port test recognized a six-button pad and all 11 controls plus Mode. Browser checks used simulated USB, N30 and Xbox input for switching, disconnect, remapping and persistence. Physical labels were unverified in this pass.
+- The [Acclaim cartridge boards](TECHNICAL.md#acclaim-cartridges) resolved NBA Jam Rev 1’s stop on the word write to `$200000`. Both NBA Jam editions reached team selection and a player-controlled match in 5,520-frame runs. Chrome reached the first quarter in the original game. Its 2,400-frame replay matched video, stereo samples, writes and timing. Cartridge data lasts for one session.
+- A live sweep on the USB Genesis pad recorded all 14 directions and buttons, including Mode and both shoulders. Chrome checks replayed these inputs through [Test buttons](../README.md#gamepad-setup) with simulated N30 and Xbox pads connected. The other two physical layouts remain unverified.
 
 ### 5. Protect progress and package the emulator
 
 - [ ] Implement cartridge SRAM and versioned save slots separately. Test byte-lane wiring, failed writes, a wrong cartridge, a corrupt snapshot and a late save during eject.
 - [ ] Record timestamped inputs and build a local comparison report. Restore a state mid-transfer and compare the next 120 frames of CPU state, RAM, video and audio.
-- [ ] Add six-button pads and PAL timing as independently selectable options with their own test cases. Prioritize EEPROM, banked cartridges, TMSS and interlace using measured compatibility gaps.
+- [x] Add optional six-button pads, tested TH transitions, a second button row and per-controller bindings.
+- [ ] Add PAL timing as an independently selectable option with its own tests. Prioritize additional EEPROM boards, banked cartridges, TMSS and interlace using measured compatibility gaps.
 - [ ] Build the eventual single-file HTML download. Embed code, licensed fonts and original artwork. Verify an offline launch via `file://`, cartridge selection, sound unlock, displays, input and save behavior.
 
 **Exit check** — Show equivalent save identity for raw and interleaved copies. Verify that a failed restore leaves the running game and its battery data intact. Compare the standalone build with the development build using the same replay. Audit the artifact for private files and network dependencies.

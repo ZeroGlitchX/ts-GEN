@@ -114,7 +114,8 @@ export class Vdp {
             this.hooks.zIRQ?.(false);
             this.log("z80", 0);
         }
-        if (!y || y > HEIGHT) this.hCounter = this.registers[10];
+        // The last blank line already reloaded R10. Line zero counts too.
+        if (y > HEIGHT) this.hCounter = this.registers[10];
         else if (this.hCounter-- === 0) {
             this.hCounter = this.registers[10];
             this.horizontal = true;

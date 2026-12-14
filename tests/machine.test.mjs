@@ -146,3 +146,51 @@ test("odd destinations and branch targets enter vector 3 without touching the de
         assert.equal(bus.read32(0xff0000), 0);
     }
 });
+
+test("data reads past a power-of-two ROM mirror only within the cartridge aperture", () => {
+    const { bus } = new Genesis(testCartridge(0x80000));
+    assert.equal(bus.read16(0x80000), bus.read16(0));
+    assert.equal(bus.read16(0x380200), 0x33fc);
+    assert.throws(() => bus.read16(0x400000), /Unmapped/);
+});
+
+test("cartridge writes from a running 68000 complete and trace without changing ROM", () => {
+    const rom = testCartridge();
+    rom.set([
+        0x33,0xfc,0xab,0xcd,0x3c,0,0,8, // high address bits are outside the 24-bit bus
+        0x13,0xfc,0,0xee,0,0,0,9,
+        0x30,0x39,0,0,0,8,
+        0x4e,0x72,0x27,0
+    ], 0x200);
+    const writes = [];
+    const m = new Genesis(rom, { trace: e => {
+        if (e.access === "write") writes.push([e.address, e.width, e.value]);
+    }});
+    m.runTicks(2000);
+    assert.equal(m.cpu.stopped, true);
+    assert.equal(m.cpu.d[0], 0);
+    assert.equal(m.bus.peek16(8), 0);
+    assert.deepEqual(writes, [[8,16,0xabcd],[9,8,0xee]]);
+});
+
+test("BUSACK drives only D8 and preserves the prefetched bits on both lanes", () => {
+    const rom = testCartridge();
+    rom.set([
+        0x10,0x39,0,0xa1,0x11,0,
+        0x32,0x39,0,0xa1,0x11,0,
+        0x14,0x39,0,0xa1,0x11,1,
+        0x4e,0x71
+    ], 0x200);
+    for (const granted of [false, true]) {
+        const m = new Genesis(rom);
+        if (granted) {
+            m.bus.write16(0xa11100, 0x100);
+            m.bus.write16(0xa11200, 0x100);
+        }
+        m.step();
+        m.step();
+        m.step();
+        assert.deepEqual([...m.cpu.d.slice(0,3)], [granted ? 0x32 : 0x33, granted ? 0x1439 : 0x1539, 0x71]);
+        assert.equal(m.bus.peek16(0xa11100), granted ? 0 : 0x100);
+    }
+});

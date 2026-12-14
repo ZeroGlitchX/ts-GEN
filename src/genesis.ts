@@ -1,3 +1,4 @@
+import { acclaimBoard } from "./eeprom.js";
 import { M68K_TICK, type Transfer } from "./arbiter.js";
 import { MainBus, type BusAccess } from "./bus.js";
 import { parseCartridge, type LoadOptions, type RomInput } from "./cartridge.js";
@@ -8,16 +9,17 @@ import type { SoundEvent } from "./soundBus.js";
 export type Trace = (event: BusAccess | Instruction) => void;
 
 interface Hooks {
+    sampleRate?: number;
     trace?: Trace;
     videoTrace?: (event: VideoEvent) => void;
     soundTrace?: (event: SoundEvent) => void;
     transferTrace?: (transfer: Transfer) => void;
 }
 
-function boot(input: RomInput, options: LoadOptions, { trace, soundTrace, transferTrace, videoTrace }: Hooks) {
+function boot(input: RomInput, options: LoadOptions, { trace, soundTrace, transferTrace, videoTrace, sampleRate }: Hooks) {
     const { rom, info } = parseCartridge(input, options);
     const bus: MainBus = new MainBus(rom, trace, () => cpu.clocks * M68K_TICK, soundTrace, transferTrace,
-        videoTrace, level => cpu.setIRQ(level));
+        videoTrace, level => cpu.setIRQ(level), sampleRate, acclaimBoard(info.header?.product));
     const cpu = new M68k(bus, trace);
     bus.runCPU(cpu, true);
     return { info, cpu, bus };
@@ -30,14 +32,15 @@ export class Genesis {
     private readonly hooks: Hooks;
 
     constructor(input: RomInput, options: LoadOptions & Hooks = {}) {
-        const { trace, soundTrace, transferTrace, videoTrace } = options;
-        this.hooks = { trace, soundTrace, transferTrace, videoTrace };
+        const { trace, soundTrace, transferTrace, videoTrace, sampleRate } = options;
+        this.hooks = { trace, soundTrace, transferTrace, videoTrace, sampleRate };
         this.machine = boot(input, options, this.hooks);
     }
 
     get cartridge() { return this.machine.info; }
     get cpu() { return this.machine.cpu; }
     get bus() { return this.machine.bus; }
+    get audio() { return this.bus.audio; }
     get vdp() { return this.bus.vdp; }
     get masterTicks() { return this.cpu.clocks * M68K_TICK; }
 
@@ -55,6 +58,7 @@ export class Genesis {
 
     step(): number {
         const elapsed = this.advance();
+        this.audio.sync(this.masterTicks);
         this.target = this.masterTicks;
         return elapsed;
     }
@@ -69,6 +73,7 @@ export class Genesis {
     runFrame(): VideoFrame {
         const previous = this.vdp.frame;
         do this.advance(); while (this.vdp.frame === previous);
+        this.audio.sync(this.masterTicks);
         this.target = this.masterTicks;
         return this.vdp.frame!;
     }
@@ -80,5 +85,6 @@ export class Genesis {
         }
         this.target += ticks;
         while (this.masterTicks < this.target) this.advance();
+        this.audio.sync(this.masterTicks);
     }
 }
