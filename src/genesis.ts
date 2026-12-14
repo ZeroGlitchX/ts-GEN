@@ -1,4 +1,4 @@
-import { acclaimBoard } from "./eeprom.js";
+import { cartridgeBoard } from "./boards.js";
 import { M68K_TICK, type Transfer } from "./arbiter.js";
 import { MainBus, type BusAccess } from "./bus.js";
 import { parseCartridge, type LoadOptions, type RomInput } from "./cartridge.js";
@@ -19,7 +19,7 @@ interface Hooks {
 function boot(input: RomInput, options: LoadOptions, { trace, soundTrace, transferTrace, videoTrace, sampleRate }: Hooks) {
     const { rom, info } = parseCartridge(input, options);
     const bus: MainBus = new MainBus(rom, trace, () => cpu.clocks * M68K_TICK, soundTrace, transferTrace,
-        videoTrace, level => cpu.setIRQ(level), sampleRate, acclaimBoard(info.header?.product));
+        videoTrace, level => cpu.setIRQ(level), sampleRate, cartridgeBoard(info));
     const cpu = new M68k(bus, trace);
     bus.runCPU(cpu, true);
     return { info, cpu, bus };

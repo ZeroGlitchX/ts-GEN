@@ -3,10 +3,11 @@ import type { Width } from "./videoTiming.js";
 const sizes = [32, 64, 32, 128];
 const component = (v: number) => ((v & 7) * 255 + 3) / 7 | 0;
 
-/** One non-interlaced Mode 5 scanline. Index zero in every palette is transparent. */
+/** One Mode 5 scanline. Index zero in every palette is transparent. */
 export class Mode5 {
     private readonly objects = new Uint8Array(320);
-    private maskNext = false;
+    private tileShift = 3; // Y bits within an 8×8 or 8×16 pattern
+    private readonly maskNext = [false, false];
 
     constructor(private readonly vram: Uint8Array, private readonly cram: Uint16Array,
         private readonly vsram: Uint16Array, private readonly reg: Uint8Array) {}
@@ -17,30 +18,32 @@ export class Mode5 {
 
     // Composite indices use bit 6 for priority and bits 5..0 for palette and color.
     private pixel(attr: number, x: number, y: number): number {
-        const address = ((attr & 2047) << 5) | ((y & 7) << 2) | ((x & 7) >>> 1);
+        const row = y & ((1 << this.tileShift) - 1);
+        const address = ((attr << (this.tileShift + 2)) & 0xffff) | (row << 2) | ((x & 7) >>> 1);
         const byte = this.vram[address];
         const color = x & 1 ? byte & 15 : byte >>> 4;
         return color ? color | ((attr >>> 9) & 0x70) : 0;
     }
 
     private tile(base: number, stride: number, x: number, y: number): number {
-        const attr = this.word(base + 2 * ((y >>> 3) * stride + (x >>> 3)));
+        const attr = this.word(base + 2 * ((y >>> this.tileShift) * stride + (x >>> 3)));
         return this.pixel(attr, attr & 0x800 ? ~x : x, attr & 0x1000 ? ~y : y);
     }
 
-    private sprites(y: number, width: Width): number {
+    private sprites(y: number, width: Width, field: number): number {
         const base = (this.reg[5] & (width === 320 ? 0x7e : 0x7f)) << 9;
         const entries = width / 4;
         const lineLimit = width / 16;
         let link = 0, count = 0, dots = 0, flags = 0;
-        let mayMask = this.maskNext, masked = false;
+        let mayMask = this.maskNext[field], masked = false;
         this.objects.fill(0);
         // Cap traversal independently of the links so a circular list always terminates.
         for (let i = 0; i < entries && link < entries; i++) {
             const entry = base + link * 8;
-            const row = y + 128 - (this.word(entry) & 511);
+            const row = y + (16 << this.tileShift) - (this.word(entry) & ((64 << this.tileShift) - 1));
             const size = this.word(entry + 2);
-            const h = (((size >>> 8) & 3) + 1) * 8;
+            const rows = ((size >>> 8) & 3) + 1;
+            const h = rows << this.tileShift;
             link = size & 127;
             if (row >= 0 && row < h) {
                 if (++count > lineLimit) { flags |= 0x40; break; }
@@ -56,7 +59,7 @@ export class Mode5 {
                     if (column < 0 || column >= width) continue;
                     const sx = attr & 0x800 ? w - 1 - dx : dx;
                     // Object tiles are column-major, including flipped multi-cell objects.
-                    const tile = (sx >>> 3) * (h >>> 3) + (sy >>> 3);
+                    const tile = (sx >>> 3) * rows + (sy >>> this.tileShift);
                     const value = this.pixel((attr & 0xe000) | ((attr + tile) & 2047), sx, sy);
                     if (!value) continue;
                     if (this.objects[column]) flags |= 0x20;
@@ -66,22 +69,25 @@ export class Mode5 {
             }
             if (!link) break;
         }
-        this.maskNext = dots >= width;
+        this.maskNext[field] = dots >= width;
         return flags;
     }
 
-    render(output: Uint8Array, width: Width, y: number, enabled: boolean): number {
+    render(output: Uint8Array, width: Width, line: number, enabled: boolean, field?: number): number {
+        // In double resolution, H-scroll and the window boundary still count field lines.
+        this.tileShift = field === undefined ? 3 : 4;
+        const y = field === undefined ? line : line * 2 + field;
         const r = this.reg;
-        if (!enabled || y === 0) this.maskNext = false;
-        const flags = enabled ? this.sprites(y, width) : 0;
+        if (!enabled || line === 0) this.maskNext[field ?? 0] = false;
+        const flags = enabled ? this.sprites(y, width, field ?? 0) : 0;
         const stride = sizes[r[16] & 3];
         const maskX = stride * 8 - 1;
-        const maskY = sizes[r[16] >>> 4 & 3] * 8 - 1;
+        const maskY = (sizes[r[16] >>> 4 & 3] << this.tileShift) - 1;
         const planeA = (r[2] & 0x38) << 10, planeB = (r[4] & 7) << 13;
         const window = (r[3] & (width === 320 ? 0x3c : 0x3e)) << 10;
-        const winY = (y < (r[18] & 31) * 8) !== !!(r[18] & 0x80);
+        const winY = (line < (r[18] & 31) * 8) !== !!(r[18] & 0x80);
         const winX = (r[17] & 31) * 16;
-        const scrollLine = y & [0, 7, 0xf8, 0xff][r[11] & 3];
+        const scrollLine = line & [0, 7, 0xf8, 0xff][r[11] & 3];
         const scroll = ((r[13] & 63) << 10) + scrollLine * 4;
         const ax = this.word(scroll), bx = this.word(scroll + 2);
         let at = y * width * 4;

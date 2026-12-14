@@ -68,7 +68,9 @@ export class Vdp {
     private level = 0;
     private lineWide = false;
     private width: Width = 256;
-    private pixels = new Uint8Array(256 * HEIGHT * 4);
+    private interlace = 0;
+    private field = 0;
+    private pixels = new Uint8Array(0);
     frame?: VideoFrame;
 
     constructor(private readonly hooks: Hooks = {}) {}
@@ -77,6 +79,7 @@ export class Vdp {
     get line() { return lineAt(this.time); }
     get wide() { return !!(this.registers[12] & 1); }
     get enabled() { return (this.registers[1] & 0x44) === 0x44; }
+    private get height() { return this.interlace === 6 ? HEIGHT * 2 : HEIGHT; }
     get busy() { return this.dma !== undefined; }
     get remaining() { return this.dma?.remaining ?? 0; }
     get fifoDepth() { return this.fifo.length; }
@@ -107,7 +110,7 @@ export class Vdp {
         const y = this.line;
         if (y === HEIGHT) {
             this.frame = { number: (this.frame?.number ?? 0) + 1, tick: this.time,
-                width: this.width, height: HEIGHT, pixels: this.pixels };
+                width: this.width, height: this.height, pixels: this.pixels };
             this.log("frame", this.width);
         }
         if (y === HEIGHT + 1) {
@@ -126,11 +129,19 @@ export class Vdp {
     private draw(): void {
         if (!this.line) {
             this.width = this.wide ? 320 : 256;
-            if (this.frame || this.pixels.length !== this.width * HEIGHT * 4) {
-                this.pixels = new Uint8Array(this.width * HEIGHT * 4);
-            }
+            const mode = this.registers[12] & 6;
+            this.field = (mode & 2) && mode === this.interlace ? this.field ^ 1 : 0;
+            this.interlace = mode;
+            this.pixels = new Uint8Array(this.width * this.height * 4);
         }
-        this.flags |= this.renderer.render(this.pixels, this.width, this.line, this.enabled);
+        if (this.interlace === 6) {
+            // Deinterlace at the current scroll position to avoid combing in motion.
+            // Only the active field may change sprite collision and overflow status.
+            this.renderer.render(this.pixels, this.width, this.line, this.enabled, this.field ^ 1);
+            this.flags |= this.renderer.render(this.pixels, this.width, this.line, this.enabled, this.field);
+        } else {
+            this.flags |= this.renderer.render(this.pixels, this.width, this.line, this.enabled);
+        }
     }
 
     // A service slot is byte-wide for VRAM and word-wide for the other memories.
@@ -188,7 +199,7 @@ export class Vdp {
 
     private status(): number {
         return 0x3400 | (this.fifo.length === 0 ? 512 : this.fifo.length === 4 ? 256 : 0) |
-            (this.vertical ? 128 : 0) | this.flags |
+            (this.vertical ? 128 : 0) | (this.field << 4) | this.flags |
             (!this.enabled || this.line >= HEIGHT ? 8 : 0) |
             (hBlank(this.time % LINE_TICKS, this.wide) ? 4 : 0) | (this.busy ? 2 : 0);
     }
@@ -197,7 +208,7 @@ export class Vdp {
         switch (port & 0x1c) {
             case 0: return this.buffer;
             case 4: return this.status();
-            case 8: case 12: return this.hvLatch ?? counter(this.time, this.wide);
+            case 8: case 12: return this.hvLatch ?? counter(this.time, this.wide, this.interlace);
             default: return 0xffff;
         }
     }
@@ -256,7 +267,7 @@ export class Vdp {
             if (index >= 24 || (index > 10 && !(this.registers[1] & 4))) return;
             const old = this.registers[index];
             this.registers[index] = value;
-            if (index === 0 && ((old ^ value) & 2)) this.hvLatch = value & 2 ? counter(this.time, this.wide) : undefined;
+            if (index === 0 && ((old ^ value) & 2)) this.hvLatch = value & 2 ? counter(this.time, this.wide, this.interlace) : undefined;
             if (index === 10 && (!this.time || this.line >= HEIGHT)) this.hCounter = value & 255;
             if (index <= 1) this.updateIRQ();
             return;

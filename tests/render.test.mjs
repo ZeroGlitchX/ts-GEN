@@ -61,7 +61,7 @@ for (const width of [256, 320]) {
 const red = [255, 0, 0, 255], green = [0, 255, 0, 255], blue = [0, 0, 255, 255];
 const black = [0, 0, 0, 255], white = [255, 255, 255, 255];
 
-function scene(width = 256) {
+function scene(width = 256, double = false) {
     const v = new Vdp();
     const r = v.registers;
     r[1] = 0x44;
@@ -69,14 +69,15 @@ function scene(width = 256) {
     r[3] = 0x2c;
     r[4] = 7;
     r[5] = 0x7a;
-    r[12] = width === 320 ? 0x81 : 0;
+    r[12] = (width === 320 ? 0x81 : 0) | (double ? 6 : 0);
     r[13] = 0x3c;
     r[16] = 1;
     v.cram.set([0, 14, 224, 3584, 3822]);
     const words = new DataView(v.vram.buffer);
-    for (let i = 1; i <= 4; i++) v.vram.fill(i * 17, i * 32, (i + 1) * 32);
+    const bytes = double ? 64 : 32;
+    for (let i = 1; i <= 4; i++) v.vram.fill(i * 17, i * bytes, (i + 1) * bytes);
     function sprite(i, x, y, attr, size = 0, link = 0) {
-        [128 + y, (size << 8) | link, attr, 128 + x].forEach((word, n) =>
+        [(double ? 256 : 128) + y, (size << 8) | link, attr, 128 + x].forEach((word, n) =>
             words.setUint16(0xf400 + i * 8 + n * 2, word));
     }
     function tile(base, x, y, value) {
@@ -187,4 +188,65 @@ test("the Z80 services the VDP pulse while the 68000 is stopped and vertical int
     assert.equal(sound.cpu.state.irq, false);
     assert.equal(events.length, 1);
     assert.ok(events[0].start >= 224 * LINE_TICKS + 770 && events[0].start < 225 * LINE_TICKS);
+});
+
+for (const width of [256, 320]) {
+    test(`interlace 2 at ${width} uses both rows of the current field and restores 224-line output`, () => {
+        const { v, r, tile, words, render } = scene(width, true);
+        r[11] = 3; // per-line horizontal scroll
+        words.setUint16(0xf004, 8); // shift just the second pair of rows
+        v.vram[5 * 64] = 0x10;
+        v.vram[5 * 64 + 4] = 0x20;
+        v.vram[5 * 64 + 8] = 0x30;
+        v.vram[5 * 64 + 60] = 0x40;
+        tile(0xc000, 0, 0, 0x405); // only ten pattern bits
+        tile(0xc000, 2, 0, 0x1805);
+        tile(0xc000, 0, 1, 5);
+        const first = render();
+        assert.deepEqual([first.width, first.height, first.pixels.length], [width, 448, width * 448 * 4]);
+        assert.deepEqual([0, 1, 2, 15, 16].map(y => pixel(first, 0, y)), [red, green, black, white, red]);
+        assert.deepEqual(pixel(first, 8, 2), blue);
+        assert.deepEqual(pixel(first, 23, 0), white);
+        assert.equal(v.peek(4) & 16, 0);
+        const before = hash(first);
+        v.vsram[0] = 1;
+        v.sync(first.tick + FRAME_TICKS);
+        assert.equal(v.peek(4) & 16, 16);
+        assert.deepEqual(pixel(v.frame, 0, 0), green);
+        assert.deepEqual(pixel(v.frame, 0, 1), blue);
+        assert.equal(hash(first), before);
+        r[12] &= ~6;
+        v.sync(first.tick + FRAME_TICKS * 2);
+        assert.equal(v.frame.height, 224);
+        assert.equal(v.frame.pixels.length, width * 224 * 4);
+        assert.equal(v.peek(4) & 16, 0);
+    });
+}
+
+test("interlace 2 uses double-height window rows, ten-bit sprite Y and column-major sprite tiles", () => {
+    const { r, tile, sprite, render } = scene(320, true);
+    r[18] = 1;
+    tile(0xb000, 0, 0, 1);
+    tile(0xc000, 0, 1, 2);
+    // Raw Y = 528, screen Y = 272. Two columns of two tiles, vertically flipped.
+    sprite(0, 8, 272, 0x1001, 5);
+    const frame = render();
+    assert.deepEqual(pixel(frame, 0, 15), red);
+    assert.deepEqual(pixel(frame, 0, 16), green);
+    assert.deepEqual(pixel(frame, 8, 271), black);
+    assert.deepEqual([8, 16].map(x => pixel(frame, x, 272)), [green, white]);
+    assert.deepEqual([8, 16].map(x => pixel(frame, x, 303)), [red, blue]);
+    assert.deepEqual(pixel(frame, 8, 304), black);
+});
+
+test("rendering the opposite field for display cannot set collision status", () => {
+    const { v, sprite, render } = scene(256, true);
+    v.vram[5 * 64 + 4] = 0x10; // only odd rows collide
+    sprite(0, 0, 0, 5, 0, 1);
+    sprite(1, 0, 0, 5);
+    const frame = render();
+    assert.deepEqual(pixel(frame, 0, 1), red);
+    assert.equal(v.read(4) & 0x30, 0);
+    v.sync(frame.tick + FRAME_TICKS);
+    assert.equal(v.read(4) & 0x30, 0x30);
 });

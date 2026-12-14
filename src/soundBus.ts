@@ -1,4 +1,4 @@
-import type { AcclaimBoard } from "./eeprom.js";
+import type { CartridgeBoard } from "./boards.js";
 import { Arbiter, M68K_TICK, Z80_TICK } from "./arbiter.js";
 import { psgPort, type Mixer } from "./mixer.js";
 import { videoPort, type Vdp } from "./vdp.js";
@@ -38,7 +38,7 @@ export class SoundBus implements Z80Bus {
 
     constructor(private readonly rom: Uint8Array, private readonly work: Uint8Array,
         private readonly trace?: (event: SoundEvent) => void, private readonly arbiter = new Arbiter(),
-        private readonly vdp?: Vdp, private readonly audio?: Mixer, private readonly board?: AcclaimBoard) {}
+        private readonly vdp?: Vdp, private readonly audio?: Mixer, private readonly board?: CartridgeBoard) {}
 
     get cpu() { return this.processor; }
     get hasBus() { return this.grantAt !== null; }

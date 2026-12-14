@@ -10,7 +10,8 @@
 
 | Implemented module | Scope and limits |
 | --- | --- |
-| [cartridge.ts](../src/cartridge.ts) | Owns the normalized payload, header, reset checks, warnings and SHA-256 identity. The `RA` descriptor is metadata. |
+| [cartridge.ts](../src/cartridge.ts) | Owns the normalized payload, header, reset checks, warnings and SHA-256 identity. Parses the `RA` memory descriptor. |
+| [boards.ts](../src/boards.ts) | Selects the cartridge decoder, validates parallel RAM wiring and handles an empty lock-on slot. |
 | [eeprom.ts](../src/eeprom.ts) | Acclaim 16M and 32M serial boards, page writes and sequential reads. Each cartridge load creates fresh memory. |
 | [bus.ts](../src/bus.ts) | Big-endian byte and word access, paired reads, 24-bit addresses, linear ROM and mirrored work RAM. Misaligned words and unmapped devices stop with diagnostics. CPU stores to linear ROM leave its bytes intact. |
 | [m68k.ts](../src/m68k.ts), [m68kTiming.ts](../src/m68kTiming.ts) | Original 68000 instruction families, addressing, flags, prefetch, user and supervisor stacks, exceptions and autovectored interrupts. |
@@ -142,12 +143,13 @@ Use the low 24 bits of a 68000 bus address. Keep full-width CPU registers intern
 
 | 68000 address | Current behavior |
 | --- | --- |
-| `$000000–$3FFFFF` | Up to 4 MiB of linear ROM. 68000 data reads mirror power-of-two ROMs in the cartridge range. [Acclaim overlays](#acclaim-cartridges) take priority over ROM reads when enabled. |
+| `$000000–$3FFFFF` | Up to 4 MiB of linear ROM. 68000 data reads mirror power-of-two ROMs in the cartridge range. Active cartridge overlays take priority over ROM reads. |
 | `$A00000–$A0FFFF` | Z80 address window, gated by bus ownership and reset. Decode individual devices on the sound bus. |
 | `$A10001` | Version. Bit 7 selects overseas, bit 6 PAL, low nibble hardware version. Start with overseas NTSC, revision zero. |
 | `$A10003 / $A10005` | Data ports 1 and 2. Direction registers at `$A10009 / $A1000B`. |
 | `$A1000F–$A1001F` | Idle serial ports with transmit and control latches. No serial peer. |
 | `$A11100 / $A11200` | Z80 bus request and reset. Word bit 8 corresponds to bit 0 of the even-addressed byte. |
+| `$A130F1` | Cartridge control on [supported boards](#parallel-ram-and-lock-on). A word store to `$A130F0` drives the same low byte. |
 | `$C00000 / $C00004 / $C00008` | VDP data, control or status, and H/V counter. Decode mirrors and byte behavior per port. |
 | `$C00011` | PSG byte write |
 | `$E00000–$FFFFFF` | 64 KiB work RAM, indexed by the low 16 address bits. See [RAM mapping](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/genesis.c#L101-L113). |
@@ -157,6 +159,14 @@ This map lists the first supported devices. Keep open bus, ignored writes and st
 **Double Dragon startup** — The 68000 issues word stores whose low 24 address bits land in cartridge ROM. The bus charges and traces these transfers, leaving ROM intact. Direct host edits still raise a diagnostic. The game then tests the entire high byte of `$A11100`. Only D8 carries BUSACK. During a CPU read we approximate the other bits with the prefetched instruction word. Returning zero for those bits made the program loop while it already owned the bus. See the [regression tests](../tests/machine.test.mjs) and [jgenesis open-bus notes](https://github.com/jsgroth/jgenesis/blob/master/CHANGELOG.md).
 
 Cold power-on selects a board and loads the initial supervisor stack pointer and program counter from cartridge offsets `$0` and `$4`. Separate power-on from the console Reset button and the privileged 68000 RESET instruction. Reserve a later TMSS profile for firmware mapping, version detection and VDP unlock tests. The first profile needs no boot ROM.
+
+### Parallel RAM and lock-on
+
+The [board decoder](../src/boards.ts) checks known serial boards first. It accepts parallel RAM descriptors in the upper 2 MiB of the cartridge window with an address span of at most 64 KiB. The start and end must match the [declared byte lanes](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/sram.c#L45-L62). Both lanes, even bytes only and odd bytes only are supported. An unconnected lane reads as `$FF`. The 68000, Z80 bank window and video DMA share this mapping.
+
+Sonic 3 writes `$01` to `$A130F1` at `$00B63C`. Its header declares 512 bytes on odd addresses from `$200001` through `$2003FF`. RAM starts selected when it lies beyond ROM. Where RAM overlaps ROM, as in Phantasy Star IV, ROM is initially visible. In the [control register](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L1221-L1261), bit 0 selects RAM and bit 1 protects it from writes. Deselecting RAM restores the ROM mapping and keeps the bytes until the cartridge session ends. A new session starts with `$FF` in every byte.
+
+The 2 MiB Sonic & Knuckles board (`MK-1563`) accepts control writes and checks for another cartridge above `$200000`. An [empty connector](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/cart_hw/md_cart.c#L326-L344) reads as `$FF` across the upper 2 MiB. Mirroring the base ROM there would supply a false second Sega header. Pairing cartridges is outside this implementation. The [board tests](../tests/boards.test.mjs) use generated images and retain diagnostics for unknown mappings.
 
 ### Acclaim cartridges
 
@@ -247,7 +257,7 @@ Without a grant the main CPU reads `$FF` from the sound window and writes have n
 
 ## Video
 
-The first profile implements non-interlaced NTSC Mode 5. For register fields and memory formats, see the [Genesis Software Manual, part II](#hardware-references) and the [VDP command reference](https://www.plutiedev.com/vdp-commands). The numbers below describe the current timing model. Confirmation on a physical console remains open.
+The first profile implements NTSC Mode 5 with progressive output and double-resolution interlace. For register fields and memory formats, see the [Genesis Software Manual, part II](#hardware-references) and the [VDP command reference](https://www.plutiedev.com/vdp-commands). The numbers below describe the current timing model. Confirmation on a physical console remains open.
 
 ### Ports and transfers
 
@@ -276,14 +286,18 @@ The H/V port at `$C00008` follows the [counter discontinuities](https://github.c
 
 ### Native frames
 
-The [renderer](../src/mode5.ts) samples a line at the end of horizontal blanking, offset 860 in H32 or 872 in H40. It decodes 8 × 8 four-bit tiles, flips and palettes. Plane A and B scroll independently, horizontally by screen, tile row or line and vertically by screen or 16-pixel column. The window replaces plane A without scrolling. A zero color index lets the next layer show through. Equal priorities favor sprites, then A or the window, then B, with the backdrop last.
+The [renderer](../src/mode5.ts) samples a line at the end of horizontal blanking, offset 860 in H32 or 872 in H40. In progressive mode it decodes 8 × 8 four-bit tiles, flips and palettes. Plane A and B scroll independently, horizontally by screen, tile row or line and vertically by screen or 16-pixel column. The window replaces plane A without scrolling. A zero color index lets the next layer show through. Equal priorities favor sprites, then A or the window, then B, with the backdrop last.
 
 | Mode | Visible pixels | Sprite entries | Sprites per line | Sprite dots per line |
 | --- | --- | --- | --- | --- |
 | H32 | 256 × 224 | 64 | 16 | 256 |
 | H40 | 320 × 224 | 80 | 20 | 320 |
 
-Linked sprites use column-major tiles. Clipped and transparent sprites spend fetch bandwidth. The [rendering tests](../tests/render.test.mjs) separate dot exhaustion from count overflow and cover zero-X masking, overlap, collision and priority. The renderer reads the sprite table directly. Hardware sprite caching, mid-line effects, shadow/highlight and interlace remain open.
+Linked sprites use column-major tiles. Clipped and transparent sprites spend fetch bandwidth. The [rendering tests](../tests/render.test.mjs) separate dot exhaustion from count overflow and cover zero-X masking, overlap, collision and priority. The renderer reads the sprite table directly. Hardware sprite caching, mid-line effects and shadow/highlight remain open.
+
+**Interlace mode 2** — When register 12 bits 2 and 1 are both set, [planes and the window](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L2161-L2225) use 8 × 16 patterns with ten-bit indices. The horizontal scroll table still advances once per field line. [Sprites](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_render.c#L4575-L4600) use ten-bit Y coordinates biased by 256. The [vertical counter](https://github.com/ekeeke/Genesis-Plus-GX/blob/2499cd3e3d1d8b7d0130d8b2825adb4cc608b2c0/core/vdp_ctrl.c#L1463-L1473) doubles the line number and exposes V8 on V0. Status bit 4 identifies the odd field.
+
+The scheduler retains 224 active lines per field and the same interrupt and audio cadence. For each line the renderer samples both rows at the current scroll position to avoid combing during movement. Only the active field sets sprite status. The browser displays the resulting 256 × 448 or 320 × 448 image at the same aspect ratio and returns to 224 rows when the mode clears. This approximates the display without modeling half-line timing.
 
 `Genesis.runFrame()` returns the latest completed image at an instruction boundary. Each image has a fresh row-major RGBA buffer with three-bit channels expanded to 0–255 and alpha 255. Run `npm run video` to boot [Signal Point](../scripts/video-cartridge.mjs). The cartridge uploads [original artwork](../scripts/coast.mjs) through VDP ports with the display blank, then enables it for frame 2. The SHA-256 covers only the unscaled pixel bytes.
 

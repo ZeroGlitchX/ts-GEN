@@ -121,6 +121,7 @@ function enqueue(samples) {
 function draw(frame) {
     if (!frame) return;
     if (display.width !== frame.width) display.width = frame.width;
+    if (display.height !== frame.height) display.height = frame.height;
     const pixels = new Uint8ClampedArray(frame.pixels.buffer, frame.pixels.byteOffset, frame.pixels.length);
     graphics.putImageData(new ImageData(pixels, frame.width, frame.height), 0, 0);
 }

@@ -30,9 +30,14 @@ export function hBlank(offset: number, wide: boolean): boolean {
 // one H-counter value from E4 to F7. Outside that interval it advances every 16 ticks.
 const sync40 = [280, 288, 304, 321, 341, 361, 381, 399, 419, 439, 459, 478, 497, 517, 537, 557, 575, 595, 615, 635];
 
-export function counter(tick: number, wide: boolean): number {
+export function counter(tick: number, wide: boolean, interlace = 0): number {
     const line = Math.floor(tick / LINE_TICKS) % FRAME_LINES;
-    const v = line <= 0xea ? line : line - 6;
+    let v = line <= 0xea ? line : line - FRAME_LINES;
+    if (interlace & 2) {
+        if (interlace === 6) v <<= 1;
+        // Interlace exposes V8 on V0. Field parity is a separate status bit.
+        v = (v & ~1) | ((v >>> 8) & 1);
+    }
     const t = tick % LINE_TICKS;
     let h: number;
     if (!wide) {
@@ -43,5 +48,5 @@ export function counter(tick: number, wide: boolean): number {
         while (t >= sync40[i + 1]) i++;
         h = 0xe4 + i;
     } else h = (0xf8 + Math.floor((t - 652) / 16)) & 255;
-    return (v << 8) | h;
+    return ((v & 255) << 8) | h;
 }

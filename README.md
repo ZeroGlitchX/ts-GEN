@@ -15,7 +15,7 @@ npm run build
 
 Open [index.html](index.html) directly in your browser. Click **Load ROM**, click the standby screen or drop a local `.md`, `.bin` or `.smd` file onto the page. Everything runs locally. Rebuild after changing the source.
 
-**Game saves do not persist yet.** NBA Jam and NBA Jam Tournament Edition can use their cartridge memory during play. Reset starts a new session. Eject, replacing the cartridge or closing the page discards your progress. Some cartridges that access extra memory or special hardware stop with a diagnostic.
+**Game saves do not persist yet.** Supported games such as Sonic 3 and NBA Jam can use their cartridge memory during play. Reset starts a new session. Eject, replacing the cartridge or closing the page discards your progress. Some cartridges that access extra memory or special hardware stop with a diagnostic.
 
 To try the display without a game, run `npm run video` and load `dist/signal-point.bin`. This original test cartridge switches from 256 to 320 pixels wide and displays the following image.
 
@@ -86,9 +86,9 @@ Both layouts use A/B/C on B1/B0/B4 and Start on B9. Six-button mode adds X/Y/Z o
 
 ## Supported hardware
 
-The current profile is an NTSC Genesis with direct cartridge startup, a three- or six-button pad and linear ROMs up to 4 MiB. The Mode 5 renderer supports 256 × 224 and 320 × 224. Audio combines six FM channels, DAC samples and PSG tones and noise. The [sound model](docs/TECHNICAL.md#sound) approximates chip behavior and the [video model](docs/TECHNICAL.md#video) renders one scanline at a time.
+The current profile is an NTSC Genesis with direct cartridge startup, a three- or six-button pad and linear ROMs up to 4 MiB. The Mode 5 renderer supports 256 × 224 and 320 × 224. It also displays 448-line interlace mode 2, used in Sonic 2’s split-screen demo, within the same screen area. Audio combines six FM channels, DAC samples and PSG tones and noise. The [sound model](docs/TECHNICAL.md#sound) approximates chip behavior and the [video model](docs/TECHNICAL.md#video) renders one scanline at a time.
 
-The [Acclaim serial memory boards](docs/TECHNICAL.md#acclaim-cartridges) support the two NBA Jam games in memory. PAL, persistent saves, SRAM, interlace and additional cartridge boards remain open. Sega CD, 32X and Master System compatibility are outside the initial scope.
+[Parallel RAM and standalone lock-on support](docs/TECHNICAL.md#parallel-ram-and-lock-on) cover cartridges with supported SRAM headers and Sonic & Knuckles with its top slot empty. The [Acclaim boards](docs/TECHNICAL.md#acclaim-cartridges) provide serial memory for both NBA Jam games. PAL, persistent saves, pairing two cartridges and additional boards remain open. Sega CD, 32X and Master System compatibility are outside the initial scope.
 
 ## The console
 

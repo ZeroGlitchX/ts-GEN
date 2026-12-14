@@ -323,3 +323,30 @@ test("R10 zero requests an interrupt on line zero through the first blank line a
     }
     assert.deepEqual(lines, Array.from({length: 225}, (_, i) => i));
 });
+
+test("interlaced vertical counter routes V8 to bit zero and latches the sampled value", () => {
+    const v = setup(true, true);
+    reg(v, 12, 0x87);
+    v.sync(127 * line);
+    assert.equal(v.peek(8) >>> 8, 0xfe);
+    v.sync(128 * line);
+    assert.equal(v.peek(8) >>> 8, 1);
+    reg(v, 0, 2);
+    v.sync(130 * line);
+    assert.equal(v.peek(8) >>> 8, 1);
+    reg(v, 0, 0);
+    assert.equal(v.peek(8) >>> 8, 5);
+    assert.equal(counter(235 * line, false, 6) >>> 8, 0xcb);
+});
+
+test("memory DMA reads the same odd-lane cartridge RAM as the CPU", () => {
+    const rom = testCartridge();
+    rom.set([0x52, 0x41, 0xf8, 0x20, 0, 0x20, 0, 1, 0, 0x20, 3, 0xff], 0x1b0);
+    const machine = new Genesis(rom);
+    machine.bus.write16(0x200000, 0xabcd);
+    reg(machine.vdp, 1, 0x14);
+    reg(machine.vdp, 15, 2);
+    dma(machine.vdp, 0, 0x200000 >>> 1, 0, 1);
+    machine.step();
+    assert.deepEqual([...machine.vdp.vram.slice(0, 2)], [0xff, 0xcd]);
+});

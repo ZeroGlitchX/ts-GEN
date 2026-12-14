@@ -1,4 +1,4 @@
-import type { AcclaimBoard } from "./eeprom.js";
+import type { CartridgeBoard } from "./boards.js";
 import { Arbiter, M68K_TICK, MAIN_TRANSFER, type Transfer } from "./arbiter.js";
 import type { M68k } from "./m68k.js";
 import { Vdp, videoPort, type VideoEvent } from "./vdp.js";
@@ -41,7 +41,7 @@ export class MainBus {
     constructor(private readonly rom: Uint8Array, private readonly trace?: (event: BusAccess) => void,
         private readonly now: () => number = () => 0, soundTrace?: (event: SoundEvent) => void,
         transferTrace?: (transfer: Transfer) => void, videoTrace?: (event: VideoEvent) => void,
-        irq?: (level: number) => void, sampleRate = 48000, private readonly board?: AcclaimBoard) {
+        irq?: (level: number) => void, sampleRate = 48000, private readonly board?: CartridgeBoard) {
         this.audio = new Mixer(sampleRate);
         this.arbiter = new Arbiter(transferTrace);
         this.vdp = new Vdp({
