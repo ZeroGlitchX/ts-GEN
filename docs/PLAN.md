@@ -1,0 +1,73 @@
+# ts-GEN implementation plan
+
+[README](../README.md) · [Technical design](TECHNICAL.md) · [Hardware references](TECHNICAL.md#hardware-references)
+
+**Current milestone** — Milestone 1 is complete. The [first program](TECHNICAL.md#first-cpu-test) runs in Node and the [browser preview](../index.html) remains independent. Milestone 2 expands the 68000, introduces the Z80 and proves that the processors can exchange data.
+
+## First playable target
+
+Use a North American NTSC Genesis Model 1 profile with direct boot, a linear cartridge, a three-button pad and 224 visible lines. Support both 256- and 320-pixel widths. Sound includes the Z80, YM2612 with DAC playback and PSG. Keep region, startup, video revision and cartridge wiring independent so later profiles can reuse the same machine.
+
+Use the same progression as ts-SMS. Preserve the console design, prove the smallest program end to end, then add devices behind tested interfaces. This machine has two processors that can compete for a bus. Prove the handoff before debugging a full sound driver.
+
+## Milestones
+
+### 0. Design the console preview
+
+- [x] Adopt the ts-GEN name, map the hardware to sources and keep local cartridges out of Git.
+- [x] Mock up the responsive console in the ts-SMS family. Use a graphite case, fine circular detailing, red power lamp, top-right **16-BIT** mark and an original pixel-art standby screen. Use a 640 × 448 desktop viewport for the 320 × 224 image.
+- [x] Fit the D-pad, Start and three action buttons around a recessed display. Keep the primary actions visible on a phone. Separate the game’s Start input from host Pause / Resume, Reset and Eject.
+- [x] Show file selection and input feedback as a preview. Include both themes, volume with a separate Mute button, Pixel / Smooth / CRT and live `<kbd>` highlights. Keep keyboard focus visible when tabbing and avoid a screen outline on touch or gameplay keys.
+
+**Exit check** — Verified both themes in Chrome at 1280 × 720, 1024 × 768 and 390 × 844, plus a 640 × 448 screen at 1440 × 900. Checked keyboard focus, simultaneous input, simulated multitouch and gamepad, pointer cancellation, mute, file replacement and eject. The preview identifies selected files without running them.
+
+### 1. Boot a cartridge in Node
+
+- [x] Add a locked build, strict TypeScript, Node tests and a core that compiles without DOM types. Keep the preview accessible throughout.
+- [x] Generate a small cartridge in both raw and copier layouts. Validate [normalization](TECHNICAL.md#cartridge-loading), vectors and content identity. Include a raw image with a `.smd` filename and a truncated interleaved block.
+- [x] Implement the 24-bit bus, work RAM mirrors, 68000 reset, word writes and short branches. Trace instruction addresses, bus widths and elapsed clocks. Stop with a diagnostic on an unimplemented opcode.
+
+**Exit check** — A clean install without local cartridges passed `npm ci`, `npm run typecheck` and `npm test`. All 17 tests passed. `npm run trace` showed identical payload identities, reset reads and instruction results for raw and SMD. Both wrote `$1234` at `$FF0000` and returned to `$000208` after 30 CPU clocks, or 210 master ticks.
+
+**Local inspection** — `npm run inspect` loaded the reset vectors from 97 files representing 95 distinct normalized images. Of 76 raw files, five had a `.smd` extension. The other 21 files were interleaved. There were 11 checksum mismatches and two images longer than their declared range. No local game instructions were executed.
+
+### 2. Run both processors
+
+- [ ] Complete original MC68000 addressing modes, arithmetic, flags, prefetch, privilege checks, exceptions, interrupts, STOP and RTE. Compare each instruction group to [external CPU vectors](TECHNICAL.md#independent-checks).
+- [ ] Evaluate the ts-SMS Z80 and flag tests against the Genesis bus. Add the 8 KiB sound RAM, bank register, reset, bus request and acknowledgement. Schedule both processors on the [master clock](TECHNICAL.md#processor-and-time).
+- [ ] Implement version and controller registers. Test active-low three-button reads, both ports and a disconnected pad with generated input.
+
+**Exit check** — A 68000 program uploads a Z80 routine, releases it and reads back a signature after regaining the bus. The routine must fetch a second signature through the bank window. Repeat with different step sizes, compare timestamps and report CPU vectors passed, failed and skipped separately.
+
+### 3. Render the first native frame
+
+- [ ] Implement Mode 5 display registers, control and data ports, VRAM, CRAM, VSRAM, read buffering, FIFO, auto-increment and beam counters.
+- [ ] Draw tiles, planes B and A, the window and linked sprites. Test transparency, priority, flipping, scrolling, overflow and both widths with generated scenes.
+- [ ] Add horizontal and vertical interrupts, Z80 vertical interrupt, memory DMA, VRAM fill and copy. Exercise transfers in active display and blanking.
+
+**Exit check** — Use a cartridge that writes its own scene through VDP ports. Verify raw frame hashes and selected pixels for both widths, interrupt positions, CPU stalls and the exact bytes changed by each DMA mode. Repeat across a width change. See [video tests](TECHNICAL.md#video).
+
+### 4. Make a cartridge playable
+
+- [ ] Implement the [sound path](TECHNICAL.md#sound) from timestamped writes. Test PSG, FM, timer flags, panning and channel 6 DAC independently before mixing.
+- [ ] Connect the core to canvas, Web Audio, keyboard, touch and gamepad. Flush stale audio and release held inputs on pause, focus loss and eject. Preserve volume through mute and restore.
+- [ ] Validate a replacement cartridge before retiring the running machine. Keep a failed selection recoverable. Check both themes, all filters and mobile controls with live video.
+- [ ] Run a public diagnostic and local cartridges. Record boot, title, gameplay, controls, audio and reset separately. Investigate the first mismatch before broadening support.
+
+**Exit check** — Complete a repeatable gameplay sequence on at least two locally supplied cartridges. Include one sound driver using the Z80 and one scene using DAC playback. Reproduce the input sequence from power-on, check audio drift over five minutes and document any missing effects or timing differences.
+
+### 5. Protect progress and package the emulator
+
+- [ ] Implement cartridge SRAM and versioned save slots separately. Test byte-lane wiring, failed writes, a wrong cartridge, a corrupt snapshot and a late save during eject.
+- [ ] Record timestamped inputs and build a local comparison report. Restore a state mid-transfer and compare the next 120 frames of CPU state, RAM, video and audio.
+- [ ] Add six-button pads and PAL timing as independently selectable options with their own test cases. Prioritize EEPROM, banked cartridges, TMSS and interlace using measured compatibility gaps.
+- [ ] Build the eventual single-file HTML download. Embed code, licensed fonts and original artwork. Verify an offline launch via `file://`, cartridge selection, sound unlock, displays, input and save behavior.
+
+**Exit check** — Show equivalent save identity for raw and interleaved copies. Verify that a failed restore leaves the running game and its battery data intact. Compare the standalone build with the development build using the same replay. Audit the artifact for private files and network dependencies.
+
+## How to investigate a difference
+
+1. Record the normalized cartridge hash, system profile, startup path, save hash, input log and exact build of each emulator. Keep local traces private.
+2. Compare with [BlastEm](https://www.retrodev.com/blastem/) for timing-sensitive scenes and [Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX) for inspectable device behavior. Kega Fusion is useful for a second visual or listening pass.
+3. Find the first difference. For a blank screen, check reset vectors, bus grants, VDP enable, palette writes and interrupt acknowledgement. For missing sound, check Z80 release, bank selection, FM port pairs and DAC timing.
+4. Reduce it to a small original program. Check Sega’s manual and a measured result on the target console when available. If the evidence conflicts, record the open question and hardware revision. Keep the test after fixing the underlying device.
