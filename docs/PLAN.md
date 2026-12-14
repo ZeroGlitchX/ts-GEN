@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Technical design](TECHNICAL.md) · [Hardware references](TECHNICAL.md#hardware-references)
 
-**Current milestone** — Milestone 5 is complete. Run `npm run build` for the [browser app](../index.html) and offline `dist/ts-GEN.html`. The app has persistent slots, quick saves and separate cartridge memory.
+**Current milestone** — Milestone 5 is complete. Run `npm run build:preview` for the [browser app](../index.html) or download [the standalone HTML](https://github.com/ZeroGlitchX/ts-GEN/releases/latest/download/ts-GEN.html). The diagnostics below use local test files and scripts. The app has persistent slots, quick saves and separate cartridge memory.
 
 ## First playable target
 
@@ -57,9 +57,9 @@ This checkpoint used synthetic DMA windows. Milestone 3 adds transfers initiated
 - [x] Draw tiles, planes B and A, the window and linked sprites. Test transparency, priority, flipping, scrolling, overflow and both widths with generated scenes.
 - [x] Add horizontal and vertical interrupts, Z80 vertical interrupt, memory DMA, VRAM fill and copy. Exercise transfers in active display and blanking.
 
-**Exit check** — All 77 tests passed. `npm run video` rendered [Signal Point](../scripts/video-cartridge.mjs) at 256 × 224 and 320 × 224. Frame 2 completed at master tick 1,662,120 in both modes. [Rendering tests](../tests/render.test.mjs) matched the [raw hashes](TECHNICAL.md#video) and selected pixels, repeated the run in 137-tick slices and verified both width changes on frame 3.
+**Exit check** — All 77 tests passed. `npm run video` rendered Signal Point at 256 × 224 and 320 × 224. Frame 2 completed at master tick 1,662,120 in both modes. Rendering tests matched the [raw hashes](TECHNICAL.md#video) and selected pixels, repeated the run in 137-tick slices and verified both width changes on frame 3.
 
-[Port tests](../tests/vdp.test.mjs) checked interrupt timing and acknowledgement, full FIFO and buffered-read stalls, and the bytes moved by all three DMA modes during active and blanked display. Timing still needs hardware comparison. The renderer samples each scanline once.
+Port tests checked interrupt timing and acknowledgement, full FIFO and buffered-read stalls, and the bytes moved by all three DMA modes during active and blanked display. Timing still needs hardware comparison. The renderer samples each scanline once.
 
 ### 4. Make a cartridge playable
 
@@ -91,7 +91,7 @@ Both games ran from local files in Chrome. The browser checks also covered both 
 - The [Acclaim cartridge boards](TECHNICAL.md#acclaim-cartridges) resolved NBA Jam Rev 1’s stop on the word write to `$200000`. Both NBA Jam editions reached team selection and a player-controlled match in 5,520-frame runs. Chrome reached the first quarter in the original game. Its 2,400-frame replay matched video, stereo samples, writes and timing. Cartridge data lasts for one session.
 - A live sweep on the USB Genesis pad recorded all 14 directions and buttons, including Mode and both shoulders. Chrome checks replayed these inputs through [Test buttons](../README.md#gamepad-setup) with simulated N30 and Xbox pads connected. The other two physical layouts remain unverified.
 - [Parallel RAM and empty lock-on mapping](TECHNICAL.md#parallel-ram-and-lock-on) brought Sonic 3 to Angel Island and standalone Sonic & Knuckles to Mushroom Hill with simulated input. Phantasy Star II, Phantasy Star IV and Tecmo Super Bowl also cleared their earlier startup failures. The 360-frame check reached a nonuniform image in 96 of 97 files. Virtua Racing still stopped at `$30FE08`. Use `npm run smoke` to repeat the startup check.
-- [Interlace mode 2](TECHNICAL.md#native-frames) fixed scrambled graphics in Sonic 2’s two-player demo. A 4,900-frame run without input switched from 224 to 448 rows for the demo and back to 224. The [renderer tests](../tests/render.test.mjs) exercise both widths, scrolling, sprites and the return to progressive output.
+- [Interlace mode 2](TECHNICAL.md#native-frames) fixed scrambled graphics in Sonic 2’s two-player demo. A 4,900-frame run without input switched from 224 to 448 rows for the demo and back to 224. The renderer tests exercise both widths, scrolling, sprites and the return to progressive output.
 - All 117 automated tests passed. Power-on replays matched video, stereo samples, sound register write counts and elapsed ticks for Sonic 2 (3,500 frames without input), Sonic 3 (2,400 frames) and Sonic & Knuckles (1,850 frames).
 - [Short VDP commands](TECHNICAL.md#ports-and-transfers) restored both Bulls title screens and the opening SEGA logo in Joe Montana Football. [Three-button mode](TECHNICAL.md#controllers) let Forgotten Worlds reach the first stage after the cutscene. All 121 tests passed. The three Sonic replays above produced the same results after the port change, and 96 of 97 files still passed the 360-frame startup check.
 - [Automatic PAL selection](TECHNICAL.md#region-selection) cleared the Konami logo in the European Hyperstone Heist and the region warning in Thunder Force IV. Both reached gameplay in Chrome. All 128 tests passed. The expanded 101-file library yielded 99 nonuniform images over 360 frames. Virtua Racing still stopped on a cartridge write, and the loader rejected the 5 MiB Super Street Fighter II image.
@@ -104,14 +104,14 @@ Both games ran from local files in Chrome. The browser checks also covered both 
 - [x] Persist cartridge memory separately from versioned save slots. Test failed writes, a wrong cartridge, a corrupt snapshot and a late save during eject.
 - [x] Record timestamped inputs and build a local comparison report. Restore a state mid-transfer and compare the next 120 frames of CPU state, RAM, video and audio.
 - [x] Support both pad types with tested TH transitions and per-controller bindings. The browser starts in six-button mode and remembers the last selection.
-- [x] Add automatic PAL timing and per-load core overrides with [dedicated tests](../tests/region.test.mjs).
-- [x] Map Super Street Fighter II across 68000, Z80 and video DMA accesses. Verify power-on and reset with [generated cartridges](../tests/ssf2.test.mjs).
-- [x] Run the Virtua Racing DSP program against shared cartridge RAM and model delayed video DMA. Exercise both processors with [generated programs](../tests/svp.test.mjs).
+- [x] Add automatic PAL timing and per-load core overrides with dedicated tests.
+- [x] Map Super Street Fighter II across 68000, Z80 and video DMA accesses. Verify power-on and reset with generated cartridges.
+- [x] Run the Virtua Racing DSP program against shared cartridge RAM and model delayed video DMA. Exercise both processors with generated programs.
 - [x] Build the single-file HTML download. Embed code, licensed fonts and original artwork. Verify an offline launch via `file://`, cartridge selection, sound unlock, displays, input and save behavior.
 
 **Exit check** — Type checking and all 151 automated tests passed. Every TypeScript source file includes a short module description.
 
-- [State tests](../tests/state.test.mjs) matched the next 120 frames across a mid-copy restore. They also exercised a suspended Z80 instruction, partial rendering, a failed battery write and bad snapshots. The [EEPROM tests](../tests/eeprom.test.mjs) restored a pending page before STOP.
+- State tests matched the next 120 frames across a mid-copy restore. They also exercised a suspended Z80 instruction, partial rendering, a failed battery write and bad snapshots. The EEPROM tests restored a pending page before STOP.
 - All 101 local games rendered during 360-frame startup checks. Each also reproduced three frames of video, stereo audio and final machine state after a save and load. The [120-frame comparison](TECHNICAL.md#restore-comparison) covered Sonic 2, Sonic 3, Thunder Force IV, both NBA Jam editions, Super Street Fighter II and Virtua Racing. This samples play at specific points.
 - Chrome verified numbered slots after reload, paused and running loads, quick keys, invalid data, blocked storage and delayed save and load completions after eject. A generated SRAM cartridge retained its counter through reset, eject, reload, rename and interleaving. The controls fit at 1280 × 720, 1024 × 768, 390 × 844 and 320 × 680.
 - The offline page made no additional requests. Its assets include the font, notices and standby art. The audit found no private paths or local game filenames. Chrome compared 120 frames of video and stereo samples at frame 1,860 of Virtua Racing and frame 1,540 of Super Street Fighter II. The development and offline pages matched before and after restore with the same timed inputs.

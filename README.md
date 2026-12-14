@@ -1,23 +1,30 @@
 # ts-GEN · Sega Genesis / Mega Drive
 
-A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and offline browser gameplay. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
+A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript core and browser app. [Sega calls the North American Mega Drive the Genesis](https://www.sega.jp/history/hard/megadrive/index.html). Both belong in one emulator, with explicit hardware settings for each region.
 
 **Milestone 5 · Save states and offline play.** Keep nine states per game, make a quick save or use the cartridge’s built-in saves. The build also produces a portable single HTML file. See [verification results](docs/PLAN.md#5-protect-progress-and-package-the-emulator).
 
 ## Play a cartridge
 
-With Node.js 22 and npm, run these commands once from the project directory.
+Download [**ts-GEN.html**](https://github.com/ZeroGlitchX/ts-GEN/releases/latest/download/ts-GEN.html) and open it directly in a browser. The single file includes the emulator, artwork and font. It works offline. Supply your own cartridges.
 
-```sh
-npm ci
-npm run build
-```
-
-Open [index.html](index.html) directly in your browser. For a standalone copy, open or copy `dist/ts-GEN.html`. It includes the emulator, artwork and font. Supply your own cartridges. Click **Load ROM**, click the standby screen or drop a local `.md`, `.bin` or `.smd` file onto the page. Everything runs locally. Rebuild after changing the source.
+Click **Load ROM**, click the standby screen or drop a local `.md`, `.bin` or `.smd` file onto the page. Everything runs locally.
 
 The cartridge panel shows **PAL** or **NTSC** after loading. European games such as Thunder Force IV and The Hyperstone Heist use PAL automatically. Games that also support the US region default to NTSC. Detection uses the cartridge header, so renaming a file has no effect.
 
-To try the display without a game, run `npm run video` and load `dist/signal-point.bin`. This original test cartridge switches from 256 to 320 pixels wide and displays the following image.
+## Build from source
+
+The [release page](https://github.com/ZeroGlitchX/ts-GEN/releases/latest) also provides the source as ZIP and tar.gz archives. With Node.js 22 and npm, run the following from the extracted directory.
+
+```sh
+npm ci
+npm run typecheck
+npm run build:preview
+```
+
+Open [index.html](index.html) directly in your browser. Repeat `npm run build:preview` after editing [src/](src/). The build compiles [main.ts](src/main.ts) and its imports, then bundles the emitted modules into `dist/app.js`.
+
+The standalone packager and diagnostic tools live in local `scripts/` and `tests/` directories outside the source archives. With those tools installed, `npm run build` also creates `dist/ts-GEN.html`. To try the display without a game, run `npm run video` and load `dist/signal-point.bin`. This original test cartridge switches from 256 to 320 pixels wide and displays the following image.
 
 ![Signal Point, a lighthouse at sunset rendered by ts-GEN in 320 × 224 mode](docs/signal-point.png)
 
@@ -37,7 +44,7 @@ Keep the same browser profile and page location. Storage belongs to the browser 
 
 ## Run the diagnostics
 
-After installation, run the core checks from the project directory.
+With the local diagnostic tools installed, run the core checks from the project directory.
 
 ```sh
 npm run typecheck
@@ -50,9 +57,9 @@ npm run video
 
 These diagnostics generate their cartridges in memory. No game files are required.
 
-**`npm run video`** boots [Signal Point](scripts/video-cartridge.mjs) in both widths. Open `dist/frames/signal-point-256.png` and `dist/frames/signal-point-320.png` to see frame 2 before any display filters. The command prints a SHA-256 hash of each raw RGBA buffer. The [video tests](tests/render.test.mjs) also switch widths in both directions during vertical blanking and check individual pixels, including a bird that crosses the window boundary.
+**`npm run video`** boots Signal Point in both widths. Open `dist/frames/signal-point-256.png` and `dist/frames/signal-point-320.png` to see frame 2 before any display filters. The command prints a SHA-256 hash of each raw RGBA buffer. The video tests also switch widths in both directions during vertical blanking and check individual pixels, including a bird that crosses the window boundary.
 
-**`npm run handoff`** prints the Z80 bus timeline. Look for `$5A $A5 $01` at the end. The first byte comes from the Z80 routine, the second from cartridge address `$8123` through the bank window, and the last tells the 68000 the routine finished. The [handoff tests](tests/sound.test.mjs) repeat this exchange with different time slices and replay it from a partially loaded bank register.
+**`npm run handoff`** prints the Z80 bus timeline. Look for `$5A $A5 $01` at the end. The first byte comes from the Z80 routine, the second from cartridge address `$8123` through the bank window, and the last tells the 68000 the routine finished. The handoff tests repeat this exchange with different time slices and replay it from a partially loaded bank register.
 
 **`npm run timing`** compares the same exchange with and without a scheduled 700-tick DMA hold. The Z80 can pause between transfers of a single instruction. Both CPUs wait when they need the shared bus. The diagnostic also reruns both schedules one master tick at a time and checks every transaction. [Timing assumptions and limits](docs/TECHNICAL.md#bus-timing-and-arbitration) explain which delays are modeled.
 
@@ -122,10 +129,10 @@ Run `npm run smoke` for a longer startup check on the entire local folder. The d
 
 For a [deterministic gameplay check](docs/TECHNICAL.md#gameplay-replay), run `npm run replay -- "roms/example.bin"` with your own file. This boots twice, supplies a fixed input sequence and compares the resulting video, audio and timing. A matching replay alone cannot establish playability.
 
-Git ignores local cartridges, firmware, saves, states, traces and builds. Since `.md` also names a ROM format, put new Markdown guides under `docs/`. Keep private files out of examples and releases.
+Keep local cartridges, firmware, saves, states, traces and builds out of Git. Since `.md` also names a ROM format, put new Markdown guides under `docs/`. Keep private files out of examples and releases.
 
 ## Check a change
 
-Run `npm test` and `node --check app.js`. Open the built page at 1280 × 720, 1024 × 768 and 390 × 844 in both themes. Check a held diagonal plus B, pointer cancellation, focus loss, keyboard navigation and mute. Try a rejected file while another is selected, then eject and load the same file again. No commercial cartridges are needed for these checks.
+Run `npm run typecheck` to check the entire app and verify that the core compiles without browser types. With the local tools installed, run `npm test` as well. Open the built page at 1280 × 720, 1024 × 768 and 390 × 844 in both themes. Check a held diagonal plus B, pointer cancellation, focus loss, keyboard navigation and mute. Try a rejected file while another is selected, then eject and load the same file again. No commercial cartridges are needed for these checks.
 
 [Press Start 2P](assets/press-start-2p.woff2) is bundled under the [SIL Open Font License](assets/press-start-2p-LICENSE.txt).
