@@ -25,10 +25,11 @@ export function padName(pad: GamepadState): string {
 }
 
 export function bindings(pad: GamepadState, stored?: string): Bindings {
-    // Standard face order stays compatible with the original A/B/C mapping.
     // Raw USB pads often expose the D-pad as X/Y or the last pair of hat axes.
     const hat = pad.mapping !== "standard" && pad.axes.length >= 8;
+    const digital = pad.buttons.length >= 16 && padName(pad) === "USB Gamepad";
     const direction = (button: number, axis: number, sign: string) => {
+        if (digital) return [`B${button}`];
         const result = [`A${axis}${sign}`];
         if (hat) result.push(`A${axis + 6}${sign}`);
         if (button < pad.buttons.length) result.push(`B${button}`);
@@ -37,13 +38,9 @@ export function bindings(pad: GamepadState, stored?: string): Bindings {
     const map: Bindings = {
         up: direction(12, 1, "-"), down: direction(13, 1, "+"),
         left: direction(14, 0, "-"), right: direction(15, 0, "+"),
-        a: ["B0"], b: ["B1"], c: ["B2"], start: ["B9"],
-        x: ["B3"], y: ["B4"], z: ["B5"], mode: ["B8"]
+        a: ["B1"], b: ["B0"], c: ["B4"], start: ["B9"],
+        x: ["B3"], y: ["B2"], z: ["B5"], mode: ["B8"]
     };
-    // Measured on the raw 0079:0011 six-face-button pad. L/R (B6/B7) stay available for manual binding.
-    if (!pad.mapping && /0079.*0011/i.test(pad.id) && pad.buttons.length === 10 && pad.axes.length === 2) {
-        Object.assign(map, { a: ["B1"], b: ["B2"], c: ["B4"], x: ["B0"], y: ["B3"], z: ["B5"] });
-    }
     for (const key of controls) map[key] = map[key].filter(code =>
         code[0] === "B" ? +code.slice(1) < pad.buttons.length : +code.slice(1, -1) < pad.axes.length);
     if (stored) {

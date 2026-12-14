@@ -730,7 +730,10 @@ kbd.held { background: #c81225; border-color: #a81a24; color: white; box-shadow:
     #test-results > div { font-size: 13px; padding-inline: 6px; }
 }
 @media (max-width: 380px) {
-    #bindings button { padding-inline: 6px; }
+    #bindings button { padding-inline: 5px; font-size: 13px; }
+    #bindings small { font-size: 11px; }
+    #pad-actions { gap: 4px; }
+    #pad-actions button { padding-inline: 4px; font-size: 12px; flex: auto; }
     #gamepad { font-size: 12px; }
 }
 @media (min-width: 870px) {

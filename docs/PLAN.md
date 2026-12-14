@@ -6,7 +6,7 @@
 
 ## First playable target
 
-Use a North American NTSC Genesis Model 1 profile with direct boot, a linear cartridge, a three-button pad and 224 visible lines. Support both 256- and 320-pixel widths. Sound includes the Z80, YM2612 with DAC playback and PSG. Keep region, startup, video revision and cartridge wiring independent so later profiles can reuse the same machine.
+Use a North American NTSC Genesis Model 1 profile with direct boot, a linear cartridge, a selectable three- or six-button pad and 224 visible lines. Support both 256- and 320-pixel widths. Sound includes the Z80, YM2612 with DAC playback and PSG. Keep region, startup, video revision and cartridge wiring independent so later profiles can reuse the same machine.
 
 Use the same progression as ts-SMS. Preserve the console design, prove the smallest program end to end, then add devices behind tested interfaces. This machine has two processors that can compete for a bus. Prove the handoff before debugging a full sound driver.
 
@@ -95,7 +95,7 @@ Both games ran from local files in Chrome. The browser checks also covered both 
 
 - [ ] Implement cartridge SRAM and versioned save slots separately. Test byte-lane wiring, failed writes, a wrong cartridge, a corrupt snapshot and a late save during eject.
 - [ ] Record timestamped inputs and build a local comparison report. Restore a state mid-transfer and compare the next 120 frames of CPU state, RAM, video and audio.
-- [x] Add optional six-button pads, tested TH transitions, a second button row and per-controller bindings.
+- [x] Support both pad types with tested TH transitions and per-controller bindings. The browser starts in six-button mode and remembers the last selection.
 - [ ] Add PAL timing as an independently selectable option with its own tests. Prioritize additional EEPROM boards, banked cartridges, TMSS and interlace using measured compatibility gaps.
 - [ ] Build the eventual single-file HTML download. Embed code, licensed fonts and original artwork. Verify an offline launch via `file://`, cartridge selection, sound unlock, displays, input and save behavior.
 

@@ -38,10 +38,11 @@ export function setupControllers({ preference, remember, setHeld, suspend, resum
         capture = undefined;
         changeType();
     }
-    layout(preference("buttons", "3"));
+    layout(preference("buttons", "6"));
     type.onchange = () => {
         layout(type.value);
         remember("buttons", type.value);
+        update();
     };
 
     for (const key of controls) {

@@ -7,7 +7,7 @@ function device(id, buttons, axes, mapping = "") {
         buttons: Array.from({ length: buttons }, () => ({ pressed: false })) };
 }
 
-test("standard pads keep both D-pad and stick, and six-button controls are opt-in", () => {
+test("standard pads keep both D-pad and stick, and three-button mode masks the extension", () => {
     const pad = device("Xbox Wireless Controller", 17, 4, "standard");
     pad.axes[0] = 0.8;
     pad.axes[1] = 0.15;
@@ -42,7 +42,7 @@ test("N30 raw hat, per-direction remap and damaged settings fallback", () => {
     pad.axes[7] = -1;
     pad.axes[6] = 1;
     pad.axes[2] = -1; // a trigger at rest
-    pad.buttons[1].pressed = true;
+    pad.buttons[0].pressed = true;
     const map = bindings(pad, "{");
     assert.deepEqual(map, bindings(pad, '{"up":12}'));
     assert.deepEqual(mappedInputs(map, readInputs(pad), false), ["up", "right", "b"]);
@@ -57,17 +57,21 @@ test("N30 raw hat, per-direction remap and damaged settings fallback", () => {
 const raw = device("SWITCH CO.,LTD. USB Gamepad (Vendor: 0079 Product: 0011)", 10, 2);
 const sweep = ["A1-", "A1+", "A0-", "A0+", "B1", "B2", "B4", "B0", "B3", "B5", "B9", "B8", "B6", "B7"];
 
-test("measured USB defaults match all 14 inputs without overriding saved, standard or other raw pads", () => {
-    const map = bindings(raw);
-    const keys = ["up", "down", "left", "right", "a", "b", "c", "x", "y", "z", "start", "mode"];
-    for (const [i, code] of sweep.entries()) {
-        assert.deepEqual(mappedInputs(map, [code], true), i < keys.length ? [keys[i]] : []);
+test("Genesis presets match the browser USB layout and preserve saved profiles", () => {
+    const pad = device(raw.id, 16, 2, "standard");
+    const map = bindings(pad);
+    const keys = ["up", "down", "left", "right", "a", "b", "c", "start", "x", "y", "z", "mode"];
+    const codes = [12, 13, 14, 15, 1, 0, 4, 9, 3, 2, 5, 8];
+    for (const [i, key] of keys.entries()) {
+        const input = ["B" + codes[i]];
+        assert.deepEqual(map[key], input);
+        assert.deepEqual(mappedInputs(map, input, true), [key]);
+        assert.deepEqual(mappedInputs(map, input, false), i < 8 ? [key] : []);
     }
-    const generic = bindings(device("Other", 10, 2));
-    assert.deepEqual(generic.a, ["B0"]);
-    assert.deepEqual(bindings({ ...raw, mapping: "standard" }), generic);
-    assert.deepEqual(bindings(raw, JSON.stringify(generic)), generic);
-    assert.deepEqual(bindings(device(raw.id, 12, 2)).a, ["B0"]);
+    assert.deepEqual(bindings(raw).up, ["A1-"]);
+    assert.deepEqual(bindings(raw).b, ["B0"]);
+    bind(map, "b", "B6");
+    assert.deepEqual(bindings(pad, JSON.stringify(map)), map);
 });
 
 test("button test waits for release, rejects collisions and keeps edits separate from the saved profile", () => {
@@ -94,8 +98,13 @@ test("button test waits for release, rejects collisions and keeps edits separate
     }
     assert.equal(test.mapping(original), undefined);
     test.sample([]);
-    assert.deepEqual(test.mapping(original), { six: true, map: bindings(raw) });
-    assert.deepEqual(original.a, ["B0"]);
+    const draft = test.mapping(original);
+    assert.equal(draft.six, true);
+    const keys = ["up", "down", "left", "right", "a", "b", "c", "x", "y", "z", "start", "mode"];
+    for (const [i, code] of sweep.entries()) {
+        assert.deepEqual(mappedInputs(draft.map, [code], true), i < keys.length ? [keys[i]] : []);
+    }
+    assert.deepEqual(original.b, ["B0"]);
 });
 
 test("button test allows missing extras, requires a complete face row and ignores resting triggers", () => {

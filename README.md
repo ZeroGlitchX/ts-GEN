@@ -67,15 +67,13 @@ Try the **Pixel**, **Smooth** and **CRT** filters. Mute silences the output and 
 
 Press a button on each pad while the page has focus. Choose **Gamepad → Set up**. Setup pauses a running game while you test the controls.
 
-1. Pick **3 buttons** (default) or **6 buttons**. The second option adds X, Y, Z and Mode to the console and keyboard guide.
+1. Pick **3 buttons** or **6 buttons** (default). The second option adds X, Y, Z and Mode to the console and keyboard guide.
 2. Leave **Automatic** selected to follow the last pad used, or pin one controller to Player 1. A generic USB adapter may appear as **USB Gamepad**. A pinned controller stays selected through a disconnect.
 3. Choose **Test buttons** for a guided check. Press and release each control in order. Use **Back** to redo a step and **Skip** for missing buttons. Review the results, then apply the three- or six-button layout. **Cancel** leaves the saved profile alone.
 4. To change one assignment, select its slot and press a control. Already assigned inputs trade places. The test reports the two shoulders separately. You can assign either to a Genesis control here.
 5. Choose **Done**. The browser remembers the pad type, selection and controller mappings when storage is available. **Restore defaults** resets the current controller's assignments.
 
-On the tested raw USB Genesis pad (`0079:0011`, 10 buttons and two axes), A/B/C use buttons 1/2/4 and X/Y/Z use 0/3/5. Start and Mode use 9 and 8. The shoulders use 6 and 7. Saved assignments take priority. Use **Restore defaults** to select the measured layout again.
-
-Standard pads start with the D-pad or left stick, face buttons 0–2 for A/B/C and button 9 for Start. Raw pad layouts vary. If a pad is missing, try the local file, localhost or HTTPS and press a button again. See [browser gamepad detection](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API).
+Both layouts use A/B/C on B1/B0/B4 and Start on B9. Six-button mode adds X/Y/Z on B3/B2/B5 and Mode on B8. The USB Gamepad uses B12–B15 for Up/Down/Left/Right when available. Raw devices without D-pad buttons use axes. Shoulders B6 and B7 are available for custom assignments. Saved mappings take priority. Use **Restore defaults** to apply the preset. Raw pad layouts vary. If a pad is missing, try the local file, localhost or HTTPS and press a button again. See [browser gamepad detection](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API).
 
 ## Start here
 
