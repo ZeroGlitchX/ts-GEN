@@ -59,7 +59,7 @@ button:disabled { cursor: default; opacity: .54; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
 .station {
     --gap: clamp(38px, 100vw - 1132px, 6.5vw);
-    --shell: min(720px, 100vw - 450px, (100svh - 64px) / 1.084);
+    --shell: min(720px, 100vw - 450px, (100svh - 64px) / 1.104);
     display: grid;
     grid-template-columns: var(--shell) 364px;
     align-items: center;
@@ -232,7 +232,7 @@ button:disabled { cursor: default; opacity: .54; }
 /* Control deck */
 .deck {
     position: relative;
-    height: 26.5cqw;
+    height: 28.5cqw;
     margin-top: 1.9cqw;
     background: linear-gradient(#09090bc4 0 .36cqw, #ffffff20 .48cqw, transparent .78cqw);
     touch-action: none;
@@ -249,12 +249,33 @@ button:disabled { cursor: default; opacity: .54; }
 }
 .deck::before { left: 3.4cqw; }
 .deck::after { right: 3.4cqw; }
+.case-brand {
+    position: absolute;
+    left: 18.4cqw;
+    bottom: 1.4cqw;
+    display: flex;
+    align-items: center;
+    gap: 1cqw;
+    transform: translateX(-50%) skew(-11deg);
+    font: 900 3cqw/1 Arial, sans-serif;
+    letter-spacing: -.065em;
+    color: #d6d7da;
+    text-shadow: 0 .18cqw .12cqw #050608;
+    pointer-events: none;
+}
+.case-brand::after {
+    content: "";
+    width: 3cqw;
+    height: 2.12cqw;
+    transform: skew(-12deg);
+    background: repeating-linear-gradient(90deg, #e3c37f 0 .68cqw, transparent .68cqw 1.15cqw);
+}
 .deck button { touch-action: none; outline-offset: .7cqw; }
 .dpad {
     position: absolute;
     width: 20cqw;
     aspect-ratio: 1;
-    top: 3.2cqw;
+    top: 2.9cqw;
     left: 8.4cqw;
     border-radius: 50%;
     background: #08090c;
@@ -372,6 +393,7 @@ button:disabled { cursor: default; opacity: .54; }
 /* The extra row extends the deck. Keep the case in view on short desktops. */
 body:not([data-buttons="6"]) .extended { display: none; }
 [data-buttons="6"] .deck { height: 36cqw; }
+[data-buttons="6"] .case-brand { bottom: 2cqw; }
 [data-buttons="6"] .dpad { top: 8cqw; }
 [data-buttons="6"] .lower { top: 15.3cqw; }
 [data-buttons="6"] .switches { top: 8cqw; display: grid; }
@@ -589,7 +611,7 @@ kbd.held { background: #c81225; border-color: #a81a24; color: white; box-shadow:
 
 @media (max-height: 840px) {
     body { padding-block: 14px 28px; }
-    .station { --shell: min(720px, 100vw - 450px, (100svh - 42px) / 1.084); }
+    .station { --shell: min(720px, 100vw - 450px, (100svh - 42px) / 1.104); }
 }
 @media (max-height: 660px) {
     h1 { font-size: 54px; margin-bottom: 17px; }
@@ -603,13 +625,14 @@ kbd.held { background: #c81225; border-color: #a81a24; color: white; box-shadow:
         grid-template-columns: min(100%, 526px);
         gap: 40px;
     }
-    .dpad { width: 22cqw; top: 3.4cqw; left: 7cqw; }
+    .dpad { width: 22cqw; top: 3cqw; left: 7cqw; }
     .lower button { width: 11.75cqw; }
     .upper { right: 7.08cqw; gap: 6cqw; }
     [data-buttons="6"] .dpad { top: 6.5cqw; }
     [data-buttons="6"] .deck { height: 37cqw; }
+    [data-buttons="6"] .case-brand { bottom: 2.3cqw; }
     .lower { right: 5.4cqw; }
-    .deck { height: 29cqw; }
+    .deck { height: 31cqw; }
     .panel { display: flex; flex-direction: column; padding: 0 5px; }
     .panel header { order: 1; margin-top: 30px; }
     h1 { display: none; }
@@ -623,8 +646,8 @@ kbd.held { background: #c81225; border-color: #a81a24; color: white; box-shadow:
 }
 @media (max-height: 570px) {
     body { padding-block: 10px 24px; }
-    .station { align-items: start; --shell: min(100vw - 450px, max(216px, (100svh - 34px) / 1.084)); }
-    .handheld { max-width: max(216px, (100svh - 34px) / 1.084); }
+    .station { align-items: start; --shell: min(100vw - 450px, max(216px, (100svh - 34px) / 1.104)); }
+    .handheld { max-width: max(216px, (100svh - 34px) / 1.104); }
 }
 @media (max-width: 380px) {
     .transport button:not(#load-rom) svg, .display i { display: none; }
