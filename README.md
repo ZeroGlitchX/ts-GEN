@@ -4,6 +4,8 @@ A Sega Genesis / Mega Drive emulator in development, with a strict TypeScript co
 
 **Milestone 5 · Save states and offline play.** Keep nine states per game, make a quick save or use the cartridge’s built-in saves. The build also produces a portable single HTML file. See [verification results](docs/PLAN.md#5-protect-progress-and-package-the-emulator).
 
+![ts-GEN in standby with a starfighter above a planet and the six-button Genesis controls](docs/console.png)
+
 ## Play a cartridge
 
 Download [**ts-GEN.html**](https://github.com/ZeroGlitchX/ts-GEN/releases/latest/download/ts-GEN.html) and open it directly in a browser. The single file includes the emulator, artwork and font. It works offline. Supply your own cartridges.
