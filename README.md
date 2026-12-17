@@ -100,6 +100,12 @@ Press a button on each pad while the page has focus. Choose **Gamepad → Set up
 
 Both layouts use A/B/C on B1/B0/B4 and Start on B9. Six-button mode adds X/Y/Z on B3/B2/B5 and Mode on B8. The USB Gamepad uses B12–B15 for Up/Down/Left/Right when available. Raw devices without D-pad buttons use axes. Shoulders B6 and B7 are available for custom assignments. Saved mappings take priority. Use **Restore defaults** to apply the preset. Raw pad layouts vary. If a pad is missing, try the local file, localhost or HTTPS and press a button again. See [browser gamepad detection](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API).
 
+## Inside ts-GEN
+
+![The 68000 and Z80 coordinate bus access with video DMA. The VDP produces scanlines and the mixer combines FM, DAC and PSG audio.](assets/gen-architecture.svg)
+
+The 68000, the Z80 and video DMA can all request the main bus. The [bus arbiter](src/arbiter.ts) tracks who owns it and how long each transfer waits. The [technical design](docs/TECHNICAL.md) covers region timing and cartridge boards.
+
 ## Start here
 
 | If you want to… | Read |
