@@ -30,6 +30,12 @@ The standalone packager and diagnostic tools live in local `scripts/` and `tests
 
 ![Signal Point, a lighthouse at sunset rendered by ts-GEN in 320 × 224 mode](docs/signal-point.png)
 
+### Standby artwork
+
+Edit the 320 × 224 [PNG master](assets/standby.png) and export [standby.webp](assets/standby.webp) at the same dimensions. You can choose your own compression in an image editor. For a lossless export, `npm run build:art` uses ImageMagick 7 with WebP support. It checks the dimensions and pixels before replacing the WebP.
+
+Reload `index.html` to see an edited WebP. The preview reads it directly and the local standalone packager embeds its bytes unchanged. Normal builds leave both assets untouched.
+
 ## Save and load
 
 Use **State** in the companion panel. Pick a slot and choose **Save** or **Load** during play or while paused. A check mark identifies occupied slots. Saving to an occupied slot replaces that state.
@@ -127,7 +133,7 @@ The emulator supports export NTSC and PAL [timing profiles](docs/TECHNICAL.md#re
 
 ## The console
 
-The graphite case, red power lamp and companion panel carry forward the ts-NES, ts-GBC and ts-SMS designs. The Genesis adds a gold **16-BIT** badge, round rocker and curved A/B/C row. The [original standby artwork](assets/standby.png) is 320 × 224 pixels and scales to 640 × 448 on large screens. Six-button mode extends the deck below the display with a smaller row of buttons above A/B/C. The offline build embeds the same controls and artwork.
+The graphite case, red power lamp and companion panel carry forward the ts-NES, ts-GBC and ts-SMS designs. The Genesis adds a gold **16-BIT** badge, round rocker and curved A/B/C row. The [standby artwork](assets/standby.webp) is 320 × 224 pixels and scales to 640 × 448 on large screens. Six-button mode extends the deck below the display with a smaller row of buttons above A/B/C. The offline build embeds the same controls and artwork.
 
 ## Local cartridges
 
