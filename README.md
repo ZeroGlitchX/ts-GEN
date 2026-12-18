@@ -16,17 +16,19 @@ The cartridge panel shows **PAL** or **NTSC** after loading. European games such
 
 ## Build from source
 
-The [release page](https://github.com/ZeroGlitchX/ts-GEN/releases/latest) also provides the source as ZIP and tar.gz archives. With Node.js 22 and npm, run the following from the extracted directory.
+Use Node.js 22 and npm. From the root of a fresh clone of `main`, run
 
 ```sh
 npm ci
 npm run typecheck
-npm run build:preview
+npm run build
 ```
 
-Open [index.html](index.html) directly in your browser. Repeat `npm run build:preview` after editing [src/](src/). The build compiles [main.ts](src/main.ts) and its imports, then bundles the emitted modules into `dist/app.js`.
+Open **`dist/ts-GEN.html`** directly in a browser or copy it to another computer. The [packager](scripts/build-app.mjs) embeds the code, styles, font, artwork and license notices. The same offline page is available at `dist/app/index.html`.
 
-The standalone packager and diagnostic tools live in local `scripts/` and `tests/` directories outside the source archives. With those tools installed, `npm run build` also creates `dist/ts-GEN.html`. To try the display without a game, run `npm run video` and load `dist/signal-point.bin`. This original test cartridge switches from 256 to 320 pixels wide and displays the following image.
+For development, open [index.html](index.html). Run `npm run build:preview` to refresh just the preview after editing [src/](src/). Run `npm run build` to refresh the preview and both standalone files.
+
+The tests and diagnostics use local tools. With those tools installed, run `npm run video` and load `dist/signal-point.bin` to try the display without a game. This original test cartridge switches from 256 to 320 pixels wide and displays the following image.
 
 ![Signal Point, a lighthouse at sunset rendered by ts-GEN in 320 × 224 mode](docs/signal-point.png)
 
@@ -34,7 +36,7 @@ The standalone packager and diagnostic tools live in local `scripts/` and `tests
 
 Edit the 320 × 224 [PNG master](assets/standby.png) and export [standby.webp](assets/standby.webp) at the same dimensions. You can choose your own compression in an image editor. For a lossless export, `npm run build:art` uses ImageMagick 7 with WebP support. It checks the dimensions and pixels before replacing the WebP.
 
-Reload `index.html` to see an edited WebP. The preview reads it directly and the local standalone packager embeds its bytes unchanged. Normal builds leave both assets untouched.
+Reload `index.html` to see an edited WebP. The preview reads it directly and the standalone packager embeds its bytes unchanged. Normal builds leave both assets untouched.
 
 ## Save and load
 

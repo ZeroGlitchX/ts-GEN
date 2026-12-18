@@ -451,4 +451,4 @@ The [browser](../src/progress.ts) saves nine slots per game in IndexedDB. A quic
 
 ### Offline build
 
-With the local packager installed, `npm run build` runs TypeScript and bundles the page with esbuild. `dist/ts-GEN.html` and `dist/app/index.html` are identical. The builder inlines the app, styles, standby art, font and license notices. No ROM directory, battery files or snapshots are build inputs. The development page continues to use `dist/app.js`.
+`npm run build` rebuilds the preview and runs the [standalone packager](../scripts/build-app.mjs). `dist/ts-GEN.html` and `dist/app/index.html` are identical. The builder inlines the app, styles, standby art, font and license notices. No ROM directory, battery files or snapshots are build inputs. The development page continues to use `dist/app.js`.
